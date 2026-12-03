@@ -57,11 +57,13 @@ public:
      * @param childApps The app's child apps
      * @param serverUrl The server url
      * @param appVersion The app version
+     * @param tuning The build's tuning value; the configuration only reads with it
      * @return True if the file was written
      */
     static bool WriteConfig(const std::string& path, const AppCredentials& app,
                             const std::vector<AppCredentials>& childApps,
-                            const std::string& serverUrl, const std::string& appVersion);
+                            const std::string& serverUrl, const std::string& appVersion,
+                            const std::vector<uint8_t>& tuning);
 
     /**
      * Updates the server url and app version, keeping the stored apps.
@@ -90,10 +92,12 @@ public:
      *
      * @param path The file to read
      * @param appId The app id or a child app id
+     * @param tuning The build's tuning value
      * @param secretOut The app's secret
      * @return True if the app is in the configuration
      */
-    static bool ReadSecret(const std::string& path, const std::string& appId, std::string& secretOut);
+    static bool ReadSecret(const std::string& path, const std::string& appId, const std::vector<uint8_t>& tuning,
+                           std::string& secretOut);
 
     /**
      * Stores plain text app credentials in a configuration.
@@ -103,11 +107,68 @@ public:
      * @param serverUrl The server url
      * @param appVersion The app version
      * @param scrubPlaintext True to remove the app secret from the plain text file
+     * @param tuning The build's tuning value
      * @return True if the configuration was written
      */
     static bool ImportFromPlaintext(const std::string& legacyIniPath, const std::string& path,
                                     const std::string& serverUrl, const std::string& appVersion,
-                                    bool scrubPlaintext);
+                                    bool scrubPlaintext, const std::vector<uint8_t>& tuning);
+
+    /**
+     * Reads the server url and app version from a configuration. Needs no tuning value.
+     *
+     * @param path The file to read
+     * @param serverUrlOut The server url
+     * @param appVersionOut The app version
+     * @return True if the file was read
+     */
+    static bool ReadSettings(const std::string& path, std::string& serverUrlOut, std::string& appVersionOut);
+
+    /**
+     * Returns true if the configuration reads with a tuning value.
+     *
+     * @param path The file to read
+     * @param tuning The build's tuning value
+     */
+    static bool Verify(const std::string& path, const std::vector<uint8_t>& tuning);
+
+    /** The length of a tuning value in bytes. */
+    static const size_t kTuningLength = 32;
+
+    /**
+     * Returns a new random tuning value.
+     */
+    static std::vector<uint8_t> NewTuning();
+
+    /**
+     * Returns the source of BrainCloudTuning.cpp for a tuning value, compiled into the game module.
+     *
+     * @param tuning The build's tuning value
+     */
+    static std::string TuningSource(const std::vector<uint8_t>& tuning);
+
+    /**
+     * Reads the tuning value from a file TuningSource wrote.
+     *
+     * @param path The file to read
+     * @param tuningOut The tuning value
+     * @return True if the file holds a tuning value
+     */
+    static bool ReadTuningSource(const std::string& path, std::vector<uint8_t>& tuningOut);
+
+    /**
+     * Formats a tuning value as hex.
+     */
+    static std::string TuningHex(const std::vector<uint8_t>& tuning);
+
+    /**
+     * Parses a tuning value from hex.
+     *
+     * @param hex 64 hex characters
+     * @param tuningOut The tuning value
+     * @return True if hex holds a tuning value
+     */
+    static bool ParseTuningHex(const std::string& hex, std::vector<uint8_t>& tuningOut);
 
     /**
      * Writes a brainCloud portal session to a file.

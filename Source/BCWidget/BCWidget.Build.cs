@@ -39,7 +39,7 @@ public class BCWidget : ModuleRules
 
         if (Target.bBuildEditor)
         {
-            PrivateDependencyModuleNames.AddRange(new string[] { "UnrealEd", "EditorStyle" });
+            PrivateDependencyModuleNames.AddRange(new string[] { "UnrealEd", "EditorStyle", "Projects" });
         }
 
         bool bOAuthSupported = Target.Version.MajorVersion == 5 ||

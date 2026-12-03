@@ -4,6 +4,7 @@
 #include "BCClientPluginPrivatePCH.h"
 
 #include "BCConfigStore.h"
+#include "Misc/Paths.h"
 #include "BrainCloudFunctionLibrary.h"
 
 #include "BCAuthType.h"
@@ -62,6 +63,12 @@ bool UBrainCloudWrapper::init()
         {
             UE_LOG(LogBrainCloud, Error, TEXT("brainCloud: Config/BrainCloudSettings.ini still holds the app secret in plain text. ")
                 TEXT("Open Tools > brainCloud in the editor to update it. The client has NOT been initialized."));
+        }
+        else if (FPaths::FileExists(FBCConfigStore::GetConfigPath()))
+        {
+            UE_LOG(LogBrainCloud, Error, TEXT("brainCloud: the app configuration in %s can't be read. ")
+                TEXT("Open Tools > brainCloud in the editor, pick the app again and rebuild. The client has NOT been initialized."),
+                *FBCConfigStore::GetConfigPath());
         }
         else
         {

@@ -18,6 +18,8 @@ class UComboBoxString;
 class UWidget;
 class UPanelWidget;
 class UBCChildAppRowWidget;
+class UEditableTextBox;
+class UTextBlock;
 
 /**
  * Base class for the brainCloud editor panel (Tools > brainCloud).
@@ -368,6 +370,10 @@ private:
     FString LookupAppName(const FString& AppId, const FString& StoredName) const;
     void RecoverMissingAppNames();
     void SetCreateInFlight(bool bInFlight);
+    void BuildTuningRow();
+    void UpdateTuningRow();
+    void SetTuningShown(bool bShown, const FString& Value);
+    void NotifySaveNotice();
 
     UFUNCTION() void HandleLoginClicked();
     UFUNCTION() void HandleChangeAppClicked();
@@ -389,6 +395,9 @@ private:
     UFUNCTION() void HandleDebugLoggingChanged(bool bIsChecked);
     UFUNCTION() void HandleCreateFromTemplateChanged(bool bIsChecked);
     UFUNCTION() void HandleCreateAppClicked();
+    UFUNCTION() void HandleTuningRegenerateClicked();
+    UFUNCTION() void HandleTuningShowClicked();
+    UFUNCTION() void HandleTuningValueCommitted(const FText& Text, ETextCommit::Type CommitMethod);
 
     UPROPERTY(Transient) UButton* LoginButtonW = nullptr;
     UPROPERTY(Transient) UButton* ChangeAppButtonW = nullptr;
@@ -429,6 +438,12 @@ private:
     UPROPERTY(Transient) UPanelWidget* PlatformsContainerW = nullptr;
     UPROPERTY(Transient) UButton* CreateAppButtonW = nullptr;
     UPROPERTY(Transient) TArray<UCheckBox*> PlatformCheckboxes;
+    UPROPERTY(Transient) UWidget* TuningBoxW = nullptr;
+    UPROPERTY(Transient) UTextBlock* TuningStatusW = nullptr;
+    UPROPERTY(Transient) UEditableTextBox* TuningValueW = nullptr;
+    UPROPERTY(Transient) UButton* TuningShowButtonW = nullptr;
+    FString TuningShownValue;
+    bool bTuningShown = false;
 
     TArray<FBCPortalTeam> CachedTeams;
     TArray<FBCPortalApp> CachedApps;

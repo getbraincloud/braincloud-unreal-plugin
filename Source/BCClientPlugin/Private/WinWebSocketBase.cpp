@@ -39,7 +39,13 @@ void UWinWebSocketBase::SetupSocket(const FString& url, BrainCloudClient* in_cli
 	}
 
 	ServerUrl = url;
+#if WITH_WEBSOCKETS
 	WebSocket = FWebSocketsModule::Get().CreateWebSocket(url);
+#else
+	// e.g. visionOS: the engine's WebSockets module ships without an implementation; falls through to the setup error below.
+	UE_LOG(WinWebSocket, Warning, TEXT("[WinWebSocket] WebSockets are not supported on this platform"));
+	WebSocket.Reset();
+#endif
 
 	if (WebSocket.IsValid()) {
 

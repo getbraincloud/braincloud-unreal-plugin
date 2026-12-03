@@ -20,6 +20,17 @@
 #include "Components/Spacer.h"
 #include "Components/UniformGridPanel.h"
 #include "Components/UniformGridSlot.h"
+#include "Components/VerticalBox.h"
+#include "Components/VerticalBoxSlot.h"
+#include "Misc/MessageDialog.h"
+#include "Components/Image.h"
+#include "Runtime/Launch/Resources/Version.h"
+#if ENGINE_MAJOR_VERSION > 5 || (ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 1)
+#include "Styling/AppStyle.h"
+#else
+#include "EditorStyleSet.h"
+#endif
+#include "Misc/Paths.h"
 #include "Framework/Notifications/NotificationManager.h"
 #include "Styling/CoreStyle.h"
 #include "HAL/PlatformProcess.h"
@@ -38,6 +49,15 @@
 
 namespace
 {
+    const FSlateBrush* BCEditorBrush(const FName Name)
+    {
+#if ENGINE_MAJOR_VERSION > 5 || (ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 1)
+        return FAppStyle::GetBrush(Name);
+#else
+        return FEditorStyle::GetBrush(Name);
+#endif
+    }
+
     const TCHAR* GDispatcherSuffix = TEXT("/dispatcherv2");
 
     void SetPanelText(UWidget* Widget, const FString& Value)
@@ -608,14 +628,14 @@ void UBCUtilityWidgetBase::HandleCreateAppSecretResponse(bool bSuccess, TSharedP
 
 void UBCUtilityWidgetBase::RefreshCredentialState()
 {
-    CredentialState = FBCConfigStore::DetectState();
+    CredentialState = FBCEditorConfigStore::DetectState();
 
     if (CredentialState == EBCConfigState::Legacy)
     {
         FString Error;
         if (FBCEditorConfigStore::MigrateLegacy(Error))
         {
-            CredentialState = FBCConfigStore::DetectState();
+            CredentialState = FBCEditorConfigStore::DetectState();
             OnCredentialsMigrated(GetConfiguredAppId());
         }
         else
@@ -629,7 +649,7 @@ void UBCUtilityWidgetBase::RefreshCredentialState()
 
 FString UBCUtilityWidgetBase::GetConfiguredAppId() const
 {
-    return FBCConfigStore::ResolveAppId();
+    return FBCEditorConfigStore::ResolveAppId();
 }
 
 FString UBCUtilityWidgetBase::GetConfiguredAppName() const
@@ -641,7 +661,7 @@ FString UBCUtilityWidgetBase::GetConfiguredAppName() const
 
 FString UBCUtilityWidgetBase::GetConfiguredServerUrl() const
 {
-    return FBCConfigStore::ResolveServerUrl();
+    return FBCEditorConfigStore::ResolveServerUrl();
 }
 
 bool UBCUtilityWidgetBase::MigrateLegacyCredentials(FString& OutError)
@@ -649,7 +669,7 @@ bool UBCUtilityWidgetBase::MigrateLegacyCredentials(FString& OutError)
     const bool bMigrated = FBCEditorConfigStore::MigrateLegacy(OutError);
     if (bMigrated)
     {
-        CredentialState = FBCConfigStore::DetectState();
+        CredentialState = FBCEditorConfigStore::DetectState();
         OnCredentialsMigrated(GetConfiguredAppId());
         OnCredentialStateChanged(CredentialState, GetConfiguredAppId(), GetConfiguredAppName());
     }
@@ -673,10 +693,11 @@ bool UBCUtilityWidgetBase::ApplySelectedApp(const FString& AppId, const FString&
             FBCEditorAppCredentials Kept;
             Kept.AppId = Child.AppId;
             Kept.AppName = Child.AppName;
+            Kept.AppSecret = FetchedSecrets.FindRef(Child.AppId);
             ChildApps.Add(Kept);
         }
     }
-    return SaveConfiguration(App, ChildApps, ServerUrl.IsEmpty() ? FBCConfigStore::ResolveServerUrl() : ServerUrl, OutError);
+    return SaveConfiguration(App, ChildApps, ServerUrl.IsEmpty() ? FBCEditorConfigStore::ResolveServerUrl() : ServerUrl, OutError);
 }
 
 bool UBCUtilityWidgetBase::SaveConfiguration(const FBCEditorAppCredentials& App, const TArray<FBCEditorAppCredentials>& ChildApps,
@@ -687,9 +708,11 @@ bool UBCUtilityWidgetBase::SaveConfiguration(const FBCEditorAppCredentials& App,
         return false;
     }
 
-    CredentialState = FBCConfigStore::DetectState();
+    CredentialState = FBCEditorConfigStore::DetectState();
     OnCredentialsSaved(App.AppId, App.AppName);
     OnCredentialStateChanged(CredentialState, App.AppId, App.AppName);
+    UpdateTuningRow();
+    NotifySaveNotice();
     return true;
 }
 
@@ -713,7 +736,8 @@ void UBCUtilityWidgetBase::ShowSecretState(const FString& AppId)
     {
         SetPanelHint(AppSecretTextW, TEXT("Loaded from the portal"));
     }
-    else if (!AppId.IsEmpty() && AppId == GetConfiguredAppId() && CredentialState == EBCConfigState::Ready)
+    else if (!AppId.IsEmpty() && AppId == GetConfiguredAppId() && CredentialState == EBCConfigState::Ready &&
+        FBCEditorConfigStore::GetTuningStatus().bMatches)
     {
         SetPanelHint(AppSecretTextW, TEXT("Saved"));
     }
@@ -726,8 +750,9 @@ void UBCUtilityWidgetBase::ShowSecretState(const FString& AppId)
 void UBCUtilityWidgetBase::ClearStoredCredentials()
 {
     FBCEditorConfigStore::Clear();
-    CredentialState = FBCConfigStore::DetectState();
+    CredentialState = FBCEditorConfigStore::DetectState();
     OnCredentialStateChanged(CredentialState, FString(), FString());
+    UpdateTuningRow();
 }
 
 bool UBCUtilityWidgetBase::HasLiveOAuthSession() const
@@ -958,6 +983,8 @@ void UBCUtilityWidgetBase::BindPanelWidgets()
         UseDefaultServerCheckboxW->OnCheckStateChanged.AddDynamic(this, &UBCUtilityWidgetBase::HandleUseDefaultServerChanged);
     }
 
+    BuildTuningRow();
+
     if (UTextBlock* Label = FindButtonLabel(LoginButtonW)) LoginLabel = Label->GetText();
     if (UTextBlock* Label = FindButtonLabel(ChangeAppButtonW)) ChangeAppLabel = Label->GetText();
 }
@@ -1014,6 +1041,248 @@ void UBCUtilityWidgetBase::LoadFieldsFromStore()
     }
     SetPanelText(ServerUrlTextW, bDefault ? DefaultServerUrl : StoredBase);
     SetPanelShown(ServerUrlSectionW, !bDefault);
+    UpdateTuningRow();
+}
+
+// Build Tuning sits below Child Apps / Save behind a divider. The asset may lay it out itself
+// (BuildTuningSection, BuildTuningValue, BuildTuningRegenerateButton, BuildTuningShowButton, BuildTuningStatus);
+// anything missing is built here.
+void UBCUtilityWidgetBase::BuildTuningRow()
+{
+    if (TuningBoxW || !WidgetTree)
+    {
+        return;
+    }
+
+    TuningValueW = FindPanelWidget<UEditableTextBox>(WidgetTree, TEXT("BuildTuningValue"));
+    UButton* RegenerateButton = FindPanelWidget<UButton>(WidgetTree, TEXT("BuildTuningRegenerateButton"));
+    TuningShowButtonW = FindPanelWidget<UButton>(WidgetTree, TEXT("BuildTuningShowButton"));
+    TuningStatusW = FindPanelWidget<UTextBlock>(WidgetTree, TEXT("BuildTuningStatus"));
+    UPanelWidget* Section = FindPanelWidget<UPanelWidget>(WidgetTree, TEXT("BuildTuningSection"));
+
+    if (!Section)
+    {
+        // Insert after whichever of Child Apps / Save comes last in their shared vertical box.
+        UVerticalBox* Host = nullptr;
+        int32 Index = 0;
+        for (UWidget* Widget = SaveButtonW; Widget && !Host; Widget = Widget->GetParent())
+        {
+            UVerticalBox* Parent = Cast<UVerticalBox>(Widget->GetParent());
+            if (!Parent)
+            {
+                continue;
+            }
+            int32 ChildIndex = -1;
+            for (UWidget* Up = ChildAppsSectionW; Up; Up = Up->GetParent())
+            {
+                if (Up->GetParent() == Parent)
+                {
+                    ChildIndex = Parent->GetChildIndex(Up);
+                    break;
+                }
+            }
+            if (ChildIndex >= 0 || !ChildAppsSectionW)
+            {
+                Host = Parent;
+                Index = FMath::Max(Parent->GetChildIndex(Widget), ChildIndex) + 1;
+            }
+        }
+        if (!Host)
+        {
+            UE_LOG(LogBCWidget, Warning, TEXT("[Panel] no place for the Build Tuning section"));
+            return;
+        }
+
+        UVerticalBox* Box = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+        UImage* Divider = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass());
+        FSlateBrush Line;
+        Line.ImageSize = FVector2D(1.f, 1.f);
+        Divider->SetBrush(Line);
+        Divider->SetColorAndOpacity(FLinearColor(1.f, 1.f, 1.f, 0.15f));
+        if (UVerticalBoxSlot* DividerSlot = Box->AddChildToVerticalBox(Divider))
+        {
+            DividerSlot->SetHorizontalAlignment(HAlign_Fill);
+            DividerSlot->SetPadding(FMargin(0.f, 8.f, 0.f, 8.f));
+        }
+        UTextBlock* Title = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
+        Title->SetText(FText::FromString(TEXT("Build Tuning")));
+        Box->AddChildToVerticalBox(Title);
+        if (UPanelSlot* BoxSlot = Host->InsertChildAt(Index, Box))
+        {
+            if (UVerticalBoxSlot* VerticalSlot = Cast<UVerticalBoxSlot>(BoxSlot))
+            {
+                VerticalSlot->SetPadding(FMargin(0.f, 4.f, 0.f, 4.f));
+            }
+        }
+        Section = Box;
+    }
+
+    if (!TuningValueW || !RegenerateButton || !TuningShowButtonW)
+    {
+        UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+        auto AddIconButton = [this, Row](const FName Icon, const TCHAR* Tip)
+        {
+            UButton* Button = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass());
+            Button->SetBackgroundColor(FLinearColor::Transparent);
+            Button->SetToolTipText(FText::FromString(Tip));
+            UImage* Image = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass());
+            Image->SetBrush(*BCEditorBrush(Icon));
+            Button->AddChild(Image);
+            if (UHorizontalBoxSlot* ButtonSlot = Row->AddChildToHorizontalBox(Button))
+            {
+                ButtonSlot->SetPadding(FMargin(4.f, 0.f, 0.f, 0.f));
+                ButtonSlot->SetVerticalAlignment(VAlign_Center);
+            }
+            return Button;
+        };
+        if (!TuningValueW)
+        {
+            TuningValueW = WidgetTree->ConstructWidget<UEditableTextBox>(UEditableTextBox::StaticClass());
+            if (UHorizontalBoxSlot* FieldSlot = Row->AddChildToHorizontalBox(TuningValueW))
+            {
+                FieldSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+                FieldSlot->SetVerticalAlignment(VAlign_Center);
+            }
+        }
+        if (!RegenerateButton)
+        {
+            RegenerateButton = AddIconButton(TEXT("Icons.Refresh"), TEXT("Regenerate"));
+        }
+        if (!TuningShowButtonW)
+        {
+            TuningShowButtonW = AddIconButton(TEXT("Icons.Visible"), TEXT("Show"));
+        }
+        Section->AddChild(Row);
+    }
+    if (!TuningStatusW)
+    {
+        TuningStatusW = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
+        TuningStatusW->SetAutoWrapText(true);
+        TuningStatusW->SetColorAndOpacity(FSlateColor(FLinearColor(1.f, 0.7f, 0.2f)));
+        Section->AddChild(TuningStatusW);
+    }
+
+    TuningValueW->SetHintText(FText::FromString(FString::ChrN(8, 0x2022)));
+    TuningValueW->OnTextCommitted.AddUniqueDynamic(this, &UBCUtilityWidgetBase::HandleTuningValueCommitted);
+    RegenerateButton->SetToolTipText(FText::FromString(TEXT("Regenerate")));
+    RegenerateButton->OnClicked.AddUniqueDynamic(this, &UBCUtilityWidgetBase::HandleTuningRegenerateClicked);
+    TuningShowButtonW->OnClicked.AddUniqueDynamic(this, &UBCUtilityWidgetBase::HandleTuningShowClicked);
+    TuningBoxW = Section;
+    SetTuningShown(false, FString());
+}
+
+// Shown = editable; Enter applies a changed value.
+void UBCUtilityWidgetBase::SetTuningShown(bool bShown, const FString& Value)
+{
+    if (!TuningValueW)
+    {
+        return;
+    }
+    TuningValueW->SetIsPassword(!bShown);
+    TuningValueW->SetIsReadOnly(!bShown);
+    TuningValueW->SetText(FText::FromString(bShown ? Value : FString()));
+    TuningShownValue = bShown ? Value : FString();
+    bTuningShown = bShown;
+    if (TuningShowButtonW)
+    {
+        TuningShowButtonW->SetToolTipText(FText::FromString(bShown ? TEXT("Hide") : TEXT("Show")));
+        if (UImage* Image = Cast<UImage>(TuningShowButtonW->GetChildAt(0)))
+        {
+            Image->SetBrush(*BCEditorBrush(bShown ? TEXT("Icons.Hidden") : TEXT("Icons.Visible")));
+        }
+    }
+}
+
+void UBCUtilityWidgetBase::UpdateTuningRow()
+{
+    if (!TuningBoxW || !TuningStatusW)
+    {
+        return;
+    }
+    const bool bConfigured = CredentialState == EBCConfigState::Ready;
+    SetPanelShown(TuningBoxW, bConfigured);
+    if (!bConfigured)
+    {
+        return;
+    }
+    const FBCTuningStatus Status = FBCEditorConfigStore::GetTuningStatus();
+    const FString Text = Status.bMatches ? FString()
+        : Status.bPresent ? TEXT("Doesn't match this config. Enter the value it was made with, or select the app again.")
+        : TEXT("Not set. Select the app again, or enter a value.");
+    TuningStatusW->SetText(FText::FromString(Text));
+    SetPanelShown(TuningStatusW, !Text.IsEmpty());
+}
+
+void UBCUtilityWidgetBase::NotifySaveNotice()
+{
+    FString Notice = FBCEditorConfigStore::TakeNotice();
+    if (!Notice.IsEmpty() && !FBCEditorConfigStore::GetTuningStatus().bModuleLinksPlugin)
+    {
+        Notice += TEXT(" Add \"BCClientPlugin\" to your game module's Build.cs dependencies first.");
+    }
+    if (!Notice.IsEmpty())
+    {
+        Notify(Notice, false);
+    }
+}
+
+void UBCUtilityWidgetBase::HandleTuningRegenerateClicked()
+{
+    const FText Question = FText::FromString(TEXT("Builds made with the current value will no longer read the new config. Continue?"));
+    if (FMessageDialog::Open(EAppMsgType::YesNo, Question) != EAppReturnType::Yes)
+    {
+        return;
+    }
+    FString Error;
+    if (FBCEditorConfigStore::RegenerateTuning(Error))
+    {
+        SetTuningShown(false, FString());
+        NotifySaveNotice();
+    }
+    else
+    {
+        Notify(Error, true);
+    }
+    UpdateTuningRow();
+}
+
+void UBCUtilityWidgetBase::HandleTuningShowClicked()
+{
+    if (bTuningShown)
+    {
+        SetTuningShown(false, FString());
+        return;
+    }
+    SetTuningShown(true, FBCEditorConfigStore::ReadTuningHex());
+    if (TuningValueW)
+    {
+        TuningValueW->SetKeyboardFocus();
+    }
+}
+
+void UBCUtilityWidgetBase::HandleTuningValueCommitted(const FText& Text, ETextCommit::Type CommitMethod)
+{
+    if (CommitMethod != ETextCommit::OnEnter || !bTuningShown)
+    {
+        return;
+    }
+    const FString Value = Text.ToString().TrimStartAndEnd();
+    if (Value == TuningShownValue)
+    {
+        SetTuningShown(false, FString());
+        return;
+    }
+    FString Error;
+    if (FBCEditorConfigStore::UseTuning(Value, Error))
+    {
+        SetTuningShown(false, FString());
+        NotifySaveNotice();
+    }
+    else
+    {
+        Notify(Error, true);
+    }
+    UpdateTuningRow();
 }
 
 void UBCUtilityWidgetBase::ShowAccountView()
@@ -1038,7 +1307,7 @@ void UBCUtilityWidgetBase::ShowAccountView()
     }
     else if (CredentialState == EBCConfigState::Invalid)
     {
-        Help = FString::Printf(TEXT("The app configuration in %s can't be read. It was edited, copied from another project, or saved by an older version of this panel. Log in to pick the app again."), *FBCConfigStore::GetConfigPath());
+        Help = FString::Printf(TEXT("The app configuration in %s can't be read. Log in to select the app again."), *FBCConfigStore::GetConfigPath());
     }
     else
     {
@@ -1255,8 +1524,10 @@ void UBCUtilityWidgetBase::HandleSaveClicked()
 {
     const FString AppId = GetPanelText(AppIdTextW).TrimStartAndEnd();
     const FString TypedSecret = GetPanelText(AppSecretTextW).TrimStartAndEnd();
-    const bool bSameApp = AppId == GetConfiguredAppId() && CredentialState == EBCConfigState::Ready;
-    const TArray<FString> StoredChildIds = bSameApp ? FBCConfigStore::ResolveChildAppIds() : TArray<FString>();
+    // Stored values are only kept while the tuning still reads them; otherwise they're fetched again.
+    const bool bSameApp = AppId == GetConfiguredAppId() && CredentialState == EBCConfigState::Ready &&
+        FBCEditorConfigStore::GetTuningStatus().bMatches;
+    const TArray<FString> StoredChildIds = bSameApp ? FBCEditorConfigStore::ResolveChildAppIds() : TArray<FString>();
 
     FBCEditorAppCredentials App;
     App.AppId = AppId;
@@ -1283,7 +1554,7 @@ void UBCUtilityWidgetBase::HandleSaveClicked()
     TArray<FBCEditorAppCredentials> Children;
     if (bSaveChildren)
     {
-        for (const UBCChildAppRowWidget* Row : ChildRows)
+        for (UBCChildAppRowWidget* Row : ChildRows)
         {
             const FBCStoredChildApp& Child = Row->GetChild();
             if (Child.AppId.IsEmpty())
@@ -1297,6 +1568,7 @@ void UBCUtilityWidgetBase::HandleSaveClicked()
             ChildApp.AppSecret = FetchedSecrets.FindRef(Child.AppId);
             if (ChildApp.AppSecret.IsEmpty() && !StoredChildIds.Contains(Child.AppId))
             {
+                FetchChildSecret(Row);
                 Notify(FString::Printf(TEXT("Still loading the secret for child app %s - try again in a moment."), *Child.AppId), true);
                 return;
             }
@@ -1426,7 +1698,7 @@ void UBCUtilityWidgetBase::HandleUseDefaultServerChanged(bool bIsChecked)
 
 TArray<FString> UBCUtilityWidgetBase::GetConfiguredChildAppIds() const
 {
-    return FBCConfigStore::ResolveChildAppIds();
+    return FBCEditorConfigStore::ResolveChildAppIds();
 }
 
 bool UBCUtilityWidgetBase::IsParentApp() const

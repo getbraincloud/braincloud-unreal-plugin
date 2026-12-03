@@ -19,7 +19,23 @@ struct FBCEditorAppCredentials
 };
 
 /**
+ * The state of the project's BrainCloudTuning.cpp, which the app configuration only reads with.
+ */
+struct FBCTuningStatus
+{
+    /** True if the project has a tuning value. */
+    bool bPresent = false;
+    /** True if the app configuration reads with it. */
+    bool bMatches = false;
+    /** True if the game module depends on BCClientPlugin, which the tuning value needs to link. */
+    bool bModuleLinksPlugin = false;
+};
+
+/**
  * Writes the app configuration read by FBCConfigStore. Editor only.
+ *
+ * Config/BrainCloudNative.ini only reads with the tuning value in Source/<Module>/BrainCloudTuning.cpp,
+ * which is compiled into the game. Ids, names and the server url read without it.
  */
 class BCWIDGET_API FBCEditorConfigStore
 {
@@ -70,9 +86,67 @@ public:
     static bool MigrateLegacy(FString& OutError);
 
     /**
-     * Removes the saved app configuration.
+     * Removes the saved app configuration. BrainCloudTuning.cpp is kept for the next one.
      */
     static void Clear();
+
+    /**
+     * Returns the state of the app configuration, without needing a build that has the tuning value.
+     */
+    static EBCConfigState DetectState();
+
+    /**
+     * Returns the saved app id.
+     */
+    static FString ResolveAppId();
+
+    /**
+     * Returns the saved server url.
+     */
+    static FString ResolveServerUrl();
+
+    /**
+     * Returns the saved child app ids.
+     */
+    static TArray<FString> ResolveChildAppIds();
+
+    /**
+     * Returns the path to BrainCloudTuning.cpp in the project's game module.
+     */
+    static FString GetTuningPath();
+
+    /**
+     * Returns the state of BrainCloudTuning.cpp.
+     */
+    static FBCTuningStatus GetTuningStatus();
+
+    /**
+     * Returns the tuning value as hex, or an empty string if there is none.
+     */
+    static FString ReadTuningHex();
+
+    /**
+     * Rewrites the app configuration and BrainCloudTuning.cpp with a new tuning value.
+     *
+     * @param OutError The reason they could not be rewritten
+     * @return True if they were rewritten
+     */
+    static bool RegenerateTuning(FString& OutError);
+
+    /**
+     * Uses a tuning value: restores BrainCloudTuning.cpp if the configuration was written with it,
+     * else rewrites the configuration with it.
+     *
+     * @param Hex The tuning value, 64 hex characters
+     * @param OutError The reason it could not be used
+     * @return True if it is in use
+     */
+    static bool UseTuning(const FString& Hex, FString& OutError);
+
+    /**
+     * Returns, then clears, a note about the last save to show in the editor.
+     */
+    static FString TakeNotice();
 
     static std::string ToNative(const FString& Value);
     static FString FromNative(const std::string& Value);

@@ -52,18 +52,22 @@ public:
      * Reads the configuration from a file.
      *
      * @param path The file to read
+     * @param tuning The build's tuning value, written with the configuration
+     * @param tuningLength The length of the tuning value in bytes
      * @return True if the configuration was read
      */
-    bool Resolve(const char* path);
+    bool Resolve(const char* path, const uint8_t* tuning, size_t tuningLength);
 
     /**
      * Reads the configuration from the contents of a file.
      *
      * @param contents The file's contents
      * @param length The length of the contents in bytes
+     * @param tuning The build's tuning value, written with the configuration
+     * @param tuningLength The length of the tuning value in bytes
      * @return True if the configuration was read
      */
-    bool ResolveContents(const char* contents, size_t length);
+    bool ResolveContents(const char* contents, size_t length, const uint8_t* tuning, size_t tuningLength);
 
     /**
      * Returns true if Resolve or ResolveContents succeeded.

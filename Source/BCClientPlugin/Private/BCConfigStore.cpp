@@ -1,6 +1,7 @@
 // Copyright 2026 bitHeads, Inc. All Rights Reserved.
 
 #include "BCConfigStore.h"
+#include "BCBootstrap.h"
 
 #include "BCClientPluginPrivatePCH.h"
 #include "Containers/StringConv.h"
@@ -17,6 +18,8 @@ THIRD_PARTY_INCLUDES_END
 
 namespace
 {
+	void (*GBootstrapFill)(unsigned char*, unsigned long) = nullptr;
+
 	const TCHAR* GConfigFilename = TEXT("BrainCloudNative.ini");
 	const TCHAR* GSettingsFilename = TEXT("BrainCloudSettings.ini");
 
@@ -53,9 +56,17 @@ namespace
 
 	TSharedPtr<braincloud::NativeConfig> LoadNativeConfig(const FString& Contents)
 	{
+		if (!GBootstrapFill)
+		{
+			return nullptr;
+		}
+		unsigned char Tuning[32];
+		GBootstrapFill(Tuning, sizeof(Tuning));
 		TSharedPtr<braincloud::NativeConfig> Config = MakeShared<braincloud::NativeConfig>();
 		FTCHARToUTF8 Utf8(*Contents);
-		return Config->ResolveContents(Utf8.Get(), Utf8.Length()) ? Config : nullptr;
+		const bool bResolved = Config->ResolveContents(Utf8.Get(), Utf8.Length(), Tuning, sizeof(Tuning));
+		FPlatformMemory::Memzero(Tuning, sizeof(Tuning));
+		return bResolved ? Config : nullptr;
 	}
 
 	void ReadNativeConfig(const braincloud::NativeConfig& Config, FBCStoredCredentials& Out)
@@ -72,6 +83,11 @@ namespace
 		}
 	}
 #endif
+}
+
+void BrainCloud_Bootstrap(void (*Fill)(unsigned char* Out, unsigned long Length))
+{
+	GBootstrapFill = Fill;
 }
 
 bool FBCConfigStore::IsSupported()
