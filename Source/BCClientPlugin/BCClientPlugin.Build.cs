@@ -55,6 +55,12 @@ public class BCClientPlugin : ModuleRules
                     "HTTP"
                 });
 
+        // UDeveloperSettings left Engine for its own module in 4.26
+        if (Target.Version.MajorVersion >= 5 || (Target.Version.MajorVersion == 4 && Target.Version.MinorVersion >= 26))
+        {
+            PublicDependencyModuleNames.Add("DeveloperSettings");
+        }
+
         PublicDefinitions.Add("PLATFORM_UWP=0");
 
         string NativeRoot = Path.Combine(ModulePath, "ThirdParty", "BrainCloudNative");
@@ -134,10 +140,10 @@ public class BCClientPlugin : ModuleRules
     }
 
     // Direct connect always authenticates (hmac-sha256). chacha20-poly1305 encryption is opt-in, so a game
-    // that doesn't turn it on ships no encryption code from this plugin. In the project's DefaultEngine.ini:
-    //   [BrainCloud.DirectConnect]
-    //   Encryption=True
-    //   OSEncryptionOnly=False   ; True: only the engine's OpenSSL, never this plugin's own cipher
+    // that doesn't turn it on ships no encryption code from this plugin. Set in Project Settings > Plugins >
+    // brainCloud Direct Connect (UBrainCloudDirectConnectSettings), which saves to DefaultEngine.ini.
+    private const string DirectConnectSection = "/Script/BCClientPlugin.BrainCloudDirectConnectSettings";
+
     private void AddDirectConnectEncryption(ReadOnlyTargetRules Target, string PlatformName)
     {
         bool bEncryption = false;
@@ -145,8 +151,8 @@ public class BCClientPlugin : ModuleRules
         if (Target.ProjectFile != null)
         {
             ConfigHierarchy Ini = ConfigCache.ReadHierarchy(ConfigHierarchyType.Engine, Target.ProjectFile.Directory, Target.Platform);
-            Ini.GetBool("BrainCloud.DirectConnect", "Encryption", out bEncryption);
-            Ini.GetBool("BrainCloud.DirectConnect", "OSEncryptionOnly", out bOSEncryptionOnly);
+            Ini.GetBool(DirectConnectSection, "Encryption", out bEncryption);
+            Ini.GetBool(DirectConnectSection, "OSEncryptionOnly", out bOSEncryptionOnly);
         }
 
         // Platforms where the engine ships OpenSSL with ChaCha20-Poly1305

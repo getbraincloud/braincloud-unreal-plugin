@@ -229,16 +229,16 @@ brainCloud uses encryption when every member of the lobby can, and authenticatio
 
 #### Turning encryption on
 
-Encryption is compiled only when your project turns it on. Without it, the plugin contains no encryption code at all. Add this to your project's `Config/DefaultEngine.ini` and rebuild:
+Encryption is compiled only when your project turns it on. Without it, the plugin contains no encryption code at all. In the editor, open **Project Settings > Plugins > brainCloud Direct Connect**, tick **Encryption**, then restart the editor and rebuild your project. The setting is saved to your project's `Config/DefaultEngine.ini`:
 
 ```
-[BrainCloud.DirectConnect]
+[/Script/BCClientPlugin.BrainCloudDirectConnectSettings]
 Encryption=True
 ```
 
-On Windows, macOS, iOS, Android and Linux the plugin encrypts with the OpenSSL library that ships with Unreal Engine, and also compiles in its own implementation of ChaCha20-Poly1305 for other platforms. Set `OSEncryptionOnly=True` in the same section to leave the plugin's own implementation out: platforms without the engine's OpenSSL then cannot encrypt.
+On Windows, macOS, iOS, Android and Linux the plugin encrypts with the OpenSSL library that ships with Unreal Engine, and also compiles in its own implementation of ChaCha20-Poly1305 for other platforms. Tick **OS Encryption Only** (`OSEncryptionOnly=True`) to leave the plugin's own implementation out: platforms without the engine's OpenSSL then cannot encrypt.
 
-If you turn it on for some builds and not others, a lobby that mixes players from both uses authentication only, unless its lobby type requires encryption.
+The same section in a platform's engine config, such as `Config/Android/AndroidEngine.ini`, overrides the setting for that platform. If you turn it on for some builds and not others, a lobby that mixes players from both uses authentication only, unless its lobby type requires encryption.
 
 #### App store export compliance
 
