@@ -118,8 +118,7 @@ class BrainCloudRTTComms : public IServerCallback
 
 	bool m_directRttConnected = false;
 	bool m_directConnectEnabled = false;
-	// Off on iOS, where it may prompt for local network access
-	bool m_directIncludeLocalAddresses = !PLATFORM_IOS;
+	bool m_directIncludeLocalAddresses = false;
 	bool m_natReported = false;
 	FBCStunConfiguration m_stun;
 	TSharedPtr<FNatStatus> m_natStatus;

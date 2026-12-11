@@ -443,8 +443,6 @@ public:
 	BrainCloudChat *getChatService();
 	BrainCloudMessaging *getMessagingService();
 	BrainCloudRelay *getRelayService();
-	BrainCloudRTTComms *getRTTComms() { return _brainCloudRTTComms; }
-	BrainCloudRelayComms *getRelayComms() { return _brainCloudRelayComms; }
 	BrainCloudTimeUtils *getUtil();
 	BrainCloudBlockchain *getBlockchainService();
 	BrainCloudGroupFile *getGroupFileService();
@@ -655,6 +653,10 @@ public:
 	void overrideLanguageCode(const FString &languageCode) { _language = languageCode; }
 
 protected:
+	friend class BrainCloudRelay;
+	friend class BrainCloudRelayComms;
+	BrainCloudRTTComms *getRTTComms() { return _brainCloudRTTComms; }
+
 	BrainCloudComms *_brainCloudComms = nullptr;
 	BrainCloudRTTComms *_brainCloudRTTComms = nullptr;
 	BrainCloudRelayComms *_brainCloudRelayComms = nullptr;

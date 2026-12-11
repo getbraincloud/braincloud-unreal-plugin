@@ -272,7 +272,7 @@ TSharedRef<FJsonObject> FBCStunReport::ToNatInfo() const
 
 bool FBCStunClient::SupportsUdp()
 {
-    return Sockets() != nullptr;
+    return FBCDirectPacket::HasSecureRandom() && Sockets() != nullptr;
 }
 
 bool FBCStunClient::DecodeBase64(const FString& InText, TArray<uint8>& OutDecoded, int32 InLimit)

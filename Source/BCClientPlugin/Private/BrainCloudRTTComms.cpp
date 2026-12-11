@@ -73,6 +73,7 @@ BrainCloudRTTComms::BrainCloudRTTComms(BrainCloudClient *client)
 , m_rttConnectionStatus(BCRTTConnectionStatus::DISCONNECTED)
 , m_websocketStatus(BCWebsocketStatus::NONE)
 {
+	m_directIncludeLocalAddresses = DEFAULT_DIRECT_LOCAL_ADDRESSES;
 	m_directConnector = MakeUnique<FBCDirectConnector>([this](const ServiceOperation &in_operation, const TSharedRef<FJsonObject> &in_data)
 	{
 		if (m_directRttConnected && m_client->isAuthenticated())

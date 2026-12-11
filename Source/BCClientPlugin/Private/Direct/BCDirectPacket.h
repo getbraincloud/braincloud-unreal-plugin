@@ -91,6 +91,8 @@ struct BCCLIENTPLUGIN_API FBCDirectPacket
 
     /** A new random epoch prefix, per attempt, from the platform's cryptographic generator. */
     static bool RandomPrefix(TArray<uint8>& OutPrefix);
+    /** False on platforms without a known secure generator, where direct connect is unavailable. */
+    static bool HasSecureRandom();
     static TArray<uint8> MakeEpoch(const TArray<uint8>& InPrefix, uint32 InCount);
     static bool SamePrefix(const TArray<uint8>& A, const TArray<uint8>& B);
     static uint32 EpochCount(const TArray<uint8>& InEpoch);

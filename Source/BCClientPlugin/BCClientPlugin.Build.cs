@@ -108,11 +108,7 @@ public class BCClientPlugin : ModuleRules
         {
             PrivateIncludePaths.Add(Path.Combine(NativeRoot, "include"));
             PublicAdditionalLibraries.AddRange(NativeLibs);
-            if (Target.Platform == UnrealTargetPlatform.Win64)
-            {
-                PublicSystemLibraries.Add("bcrypt.lib");
-            }
-            else if (Target.Platform == UnrealTargetPlatform.Mac || Target.Platform == UnrealTargetPlatform.IOS)
+            if (Target.Platform == UnrealTargetPlatform.Mac || Target.Platform == UnrealTargetPlatform.IOS)
             {
                 PublicFrameworks.Add("Security");
             }
@@ -124,7 +120,7 @@ public class BCClientPlugin : ModuleRules
         if (Target.Platform == UnrealTargetPlatform.Win64)
         {
             PrivateDependencyModuleNames.Add("zlib");
-            // BCryptGenRandom, for direct connect's epoch prefix
+            // BCryptGenRandom, for the native config library and direct connect's epoch prefix
             PublicSystemLibraries.Add("bcrypt.lib");
         }
 

@@ -11,7 +11,7 @@
 #include "Windows/HideWindowsPlatformTypes.h"
 #elif PLATFORM_APPLE
 #include <Security/SecRandom.h>
-#else
+#elif PLATFORM_UNIX || PLATFORM_ANDROID
 #include <fcntl.h>
 #include <unistd.h>
 #include <errno.h>
@@ -200,7 +200,7 @@ bool FBCDirectPacket::RandomPrefix(TArray<uint8>& OutPrefix)
     return BCRYPT_SUCCESS(BCryptGenRandom(nullptr, OutPrefix.GetData(), 4, BCRYPT_USE_SYSTEM_PREFERRED_RNG));
 #elif PLATFORM_APPLE
     return SecRandomCopyBytes(kSecRandomDefault, 4, OutPrefix.GetData()) == errSecSuccess;
-#else
+#elif PLATFORM_UNIX || PLATFORM_ANDROID
     const int Fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
     if (Fd < 0) return false;
     int32 Done = 0;
@@ -213,7 +213,15 @@ bool FBCDirectPacket::RandomPrefix(TArray<uint8>& OutPrefix)
     }
     close(Fd);
     return Done == 4;
+#else
+    // No known secure generator here, so direct connect is unavailable and lobbies use the relay
+    return false;
 #endif
+}
+
+bool FBCDirectPacket::HasSecureRandom()
+{
+    return PLATFORM_WINDOWS || PLATFORM_APPLE || PLATFORM_UNIX || PLATFORM_ANDROID;
 }
 
 TArray<uint8> FBCDirectPacket::MakeEpoch(const TArray<uint8>& InPrefix, uint32 InCount)
