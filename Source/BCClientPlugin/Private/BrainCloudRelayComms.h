@@ -3,6 +3,9 @@
 #pragma once
 
 #include "Runtime/Launch/Resources/Version.h"
+#include "Dom/JsonObject.h"
+
+class FBCDirectMeshTransport;
 
 static const int MAX_RSMG_HISTORY = 50;
 
@@ -57,6 +60,15 @@ public:
     void deregisterSystemCallback();
     void send(const TArray<uint8> &in_data, uint64 in_playerMask, bool in_reliable, bool in_ordered, BCRelayChannel in_channel);
 
+    // Direct connect
+    bool resumeDirect();
+    void enableDirectStatus(bool in_enable);
+    bool isDirectStatusEnabled() const { return m_directStatusEnabled; }
+    BCRelayConnectionType getConnectionType() const { return m_connectionType; }
+    void resetDirect();
+    /** Reports an unusable connect request to the connect callback on the next RunCallbacks. */
+    void failConnect(IRelayConnectCallback* in_callback, const FString& in_message);
+
 private:
     static const int CHANNEL_COUNT = 4;
 
@@ -65,7 +77,8 @@ private:
         ConnectSuccess,
         ConnectFailure,
         Relay,
-        System
+        System,
+        DirectStatus
     };
 
     struct Event
@@ -148,7 +161,11 @@ private:
 
     void queueConnectSuccessEvent(const FString& jsonString);
     void queueErrorEvent(const FString& message);
-    void queueSystemEvent(const FString& jsonString);
+    void queueSystemEvent(const FString& jsonString, EventType type = EventType::System);
+    void updateDirectStatus(int64 now);
+    /** Closes any direct match unless it is the one being rejoined; true when it is. */
+    bool closeForConnect(BCRelayConnectionType in_connectionType, const FString& lobbyId);
+    void onSystemMessage(const TSharedRef<FJsonObject>& json, const FString& jsonString);
     void queueRelayEvent(int netId, const uint8* pData, int size);
     TSharedRef<FJsonObject> buildConnectionRequest();
     void sendPing();
@@ -172,6 +189,13 @@ private:
 
     // Connection
     BCRelayConnectionType m_connectionType;
+    TUniquePtr<FBCDirectMeshTransport> m_directMesh;
+    // A departed player's direct seat, held for a rejoin
+    TUniquePtr<FBCDirectMeshTransport> m_heldDirectMesh;
+    bool m_directStatusEnabled = false;
+    FString m_lastDirectStatusKey;
+    int64 m_lastDirectStatusCheck = 0;
+    int64 m_lastDirectStatusEvent = 0;
     ConnectOptions m_connectOptions;
     bool m_isSocketConnected = false;
     bool m_resendConnectRequest = false;

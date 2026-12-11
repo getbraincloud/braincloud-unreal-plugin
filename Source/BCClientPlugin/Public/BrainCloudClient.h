@@ -88,7 +88,33 @@ enum class BCRelayConnectionType : uint8
 {
 	WEBSOCKET UMETA(DisplayName = "WEBSOCKET"),
 	TCP UMETA(DisplayName = "TCP"),
-	UDP UMETA(DisplayName = "UDP")
+	UDP UMETA(DisplayName = "UDP"),
+	/** Peer to peer, without a relay server, once the lobby's direct connect attempt succeeds */
+	DIRECT UMETA(DisplayName = "DIRECT"),
+	/** No active connection */
+	INVALID UMETA(DisplayName = "INVALID")
+};
+
+/** What to pass to Relay connect, as read from a ROOM_READY event. */
+USTRUCT(BlueprintType)
+struct FBCRelayConnectOptions
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadWrite, Category = "BrainCloud|Relay")
+	FString host;
+
+	UPROPERTY(BlueprintReadWrite, Category = "BrainCloud|Relay")
+	int32 port = 0;
+
+	UPROPERTY(BlueprintReadWrite, Category = "BrainCloud|Relay")
+	FString passcode;
+
+	UPROPERTY(BlueprintReadWrite, Category = "BrainCloud|Relay")
+	FString lobbyId;
+
+	UPROPERTY(BlueprintReadWrite, Category = "BrainCloud|Relay")
+	bool ssl = false;
 };
 
 UENUM(BlueprintType)
@@ -373,6 +399,9 @@ public:
 	 */
 	void resetCommunication();
 
+	/** Direct connect settings last through logins until initialize, which calls this. */
+	void resetDirectConnect();
+
 	// Getters
 	BrainCloudAuthentication *getAuthenticationService();
 	BrainCloudLeaderboard *getLeaderboardService();
@@ -414,6 +443,8 @@ public:
 	BrainCloudChat *getChatService();
 	BrainCloudMessaging *getMessagingService();
 	BrainCloudRelay *getRelayService();
+	BrainCloudRTTComms *getRTTComms() { return _brainCloudRTTComms; }
+	BrainCloudRelayComms *getRelayComms() { return _brainCloudRelayComms; }
 	BrainCloudTimeUtils *getUtil();
 	BrainCloudBlockchain *getBlockchainService();
 	BrainCloudGroupFile *getGroupFileService();

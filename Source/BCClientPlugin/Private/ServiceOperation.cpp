@@ -448,6 +448,11 @@ const ServiceOperation ServiceOperation::GetUserToken = ServiceOperation(TEXT("G
 // rtt
 const ServiceOperation ServiceOperation::RequestClientConnection = ServiceOperation(TEXT("REQUEST_CLIENT_CONNECTION"));
 const ServiceOperation ServiceOperation::Connect = ServiceOperation(TEXT("CONNECT"));
+const ServiceOperation ServiceOperation::SetNatInfo = ServiceOperation(TEXT("SET_NAT_INFO"));
+const ServiceOperation ServiceOperation::SendDirectConnectCandidates = ServiceOperation(TEXT("SEND_DIRECT_CONNECT_CANDIDATES"));
+const ServiceOperation ServiceOperation::DirectConnectResult = ServiceOperation(TEXT("DIRECT_CONNECT_RESULT"));
+const ServiceOperation ServiceOperation::RoomKeepAlive = ServiceOperation(TEXT("ROOM_KEEP_ALIVE"));
+const ServiceOperation ServiceOperation::RoomStopped = ServiceOperation(TEXT("ROOM_STOPPED"));
 
 // chat
 const ServiceOperation ServiceOperation::ChannelConnect = ServiceOperation("CHANNEL_CONNECT");

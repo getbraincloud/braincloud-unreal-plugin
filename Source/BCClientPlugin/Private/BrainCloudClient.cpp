@@ -195,6 +195,7 @@ void BrainCloudClient::initialize(
 	const FString &appVersion)
 {
 	resetCommunication();
+	resetDirectConnect();
 	FString error = "";
 	if (serverUrl.IsEmpty())
 		error = "serverURL was null or empty";
@@ -247,6 +248,7 @@ void BrainCloudClient::initializeWithApps(
 	const FString &appVersion)
 {
 	resetCommunication();
+	resetDirectConnect();
 	const FBCAppProfile *appProfile = appProfiles.Find(appId);
 	FString error = "";
 	if (serverUrl.IsEmpty())
@@ -457,6 +459,12 @@ void BrainCloudClient::sendRequest(ServerCall *serviceMessage)
 {
 	TSharedRef<ServerCall> sc = MakeShareable(serviceMessage);
 	_brainCloudComms->AddToQueue(sc);
+}
+
+void BrainCloudClient::resetDirectConnect()
+{
+	_brainCloudRTTComms->resetDirectConnect();
+	_brainCloudRelayComms->resetDirect();
 }
 
 void BrainCloudClient::resetCommunication()

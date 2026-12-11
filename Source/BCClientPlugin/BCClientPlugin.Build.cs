@@ -113,9 +113,13 @@ public class BCClientPlugin : ModuleRules
         }
         PublicDefinitions.Add("BC_NATIVE_CONFIG=" + (bHasNativeConfig ? "1" : "0"));
 
+        AddDirectConnectEncryption(Target, PlatformName);
+
         if (Target.Platform == UnrealTargetPlatform.Win64)
         {
             PrivateDependencyModuleNames.Add("zlib");
+            // BCryptGenRandom, for direct connect's epoch prefix
+            PublicSystemLibraries.Add("bcrypt.lib");
         }
 
     #if EARLIER_THAN_4_23
@@ -127,5 +131,41 @@ public class BCClientPlugin : ModuleRules
         }
     #endif
     #endif
+    }
+
+    // Direct connect always authenticates (hmac-sha256). chacha20-poly1305 encryption is opt-in, so a game
+    // that doesn't turn it on ships no encryption code from this plugin. In the project's DefaultEngine.ini:
+    //   [BrainCloud.DirectConnect]
+    //   Encryption=True
+    //   OSEncryptionOnly=False   ; True: only the engine's OpenSSL, never this plugin's own cipher
+    private void AddDirectConnectEncryption(ReadOnlyTargetRules Target, string PlatformName)
+    {
+        bool bEncryption = false;
+        bool bOSEncryptionOnly = false;
+        if (Target.ProjectFile != null)
+        {
+            ConfigHierarchy Ini = ConfigCache.ReadHierarchy(ConfigHierarchyType.Engine, Target.ProjectFile.Directory, Target.Platform);
+            Ini.GetBool("BrainCloud.DirectConnect", "Encryption", out bEncryption);
+            Ini.GetBool("BrainCloud.DirectConnect", "OSEncryptionOnly", out bOSEncryptionOnly);
+        }
+
+        // Platforms where the engine ships OpenSSL with ChaCha20-Poly1305
+        bool bEngineOpenSSL = Target.Platform == UnrealTargetPlatform.Win64
+            || Target.Platform == UnrealTargetPlatform.Mac
+            || Target.Platform == UnrealTargetPlatform.IOS
+            || Target.Platform == UnrealTargetPlatform.Android
+            || Target.Platform == UnrealTargetPlatform.Linux
+            || PlatformName == "LinuxArm64" || PlatformName == "LinuxAArch64";
+
+        bool bOpenSSL = bEncryption && bEngineOpenSSL;
+        bool bManaged = bEncryption && !bOSEncryptionOnly;
+        if (bOpenSSL)
+        {
+            PrivateDependencyModuleNames.Add("OpenSSL");
+        }
+        PublicDefinitions.Add("BRAINCLOUD_DIRECT_CONNECT_ENCRYPTION=" + (bEncryption ? "1" : "0"));
+        PublicDefinitions.Add("BRAINCLOUD_DIRECT_CONNECT_OS_ENCRYPTION_ONLY=" + (bOSEncryptionOnly ? "1" : "0"));
+        PublicDefinitions.Add("BRAINCLOUD_DIRECT_CONNECT_OPENSSL=" + (bOpenSSL ? "1" : "0"));
+        PublicDefinitions.Add("BRAINCLOUD_DIRECT_CONNECT_MANAGED_CIPHER=" + (bManaged ? "1" : "0"));
     }
 }

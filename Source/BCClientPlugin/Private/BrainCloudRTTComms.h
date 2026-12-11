@@ -25,6 +25,7 @@
 #endif
 
 #include "WinWebSocketBase.h"
+#include "Direct/BCDirectConnector.h"
 
 enum class BCRTTConnectionType : uint8;
 enum class BCRTTConnectionStatus : uint8;
@@ -65,6 +66,16 @@ class BrainCloudRTTComms : public IServerCallback
 	const FString &getConnectionId() const { return m_cxId; }
 	const FString &getEventServer() { return m_eventServer; }
 
+	// Direct connect: defaults off and lasts through RTT reconnects and logins until initialize
+	void enableDirectConnect(bool in_enable);
+	bool isDirectConnectEnabled() const { return m_directConnectEnabled; }
+	void setDirectConnectLocalAddresses(bool in_include) { m_directIncludeLocalAddresses = in_include; }
+	bool getDirectConnectLocalAddresses() const { return m_directIncludeLocalAddresses; }
+	void resetDirectConnect();
+	TUniquePtr<FBCDirectConnection> takeDirectConnection(const FString &in_lobbyId);
+	FBCDirectStatus getDirectAttemptStatus(int64 in_now) const;
+	void fillDirectNetworkStatus(const TSharedRef<FJsonObject> &out_status) const;
+
 // expose web socket functions
 
 	void webSocket_OnClose();
@@ -97,6 +108,25 @@ class BrainCloudRTTComms : public IServerCallback
 	void serverError(ServiceName serviceName, ServiceOperation serviceOperation, int32 statusCode, int32 reasonCode, const FString &jsonError);
 
 	bool isLoggingEnabled();
+
+	struct FNatStatus;
+	void startDirectProbe();
+	void cancelDirectProbe();
+	void updateDirectProbe();
+	void sendNatReport(const FBCStunReport &in_report);
+	void resetDirectRtt();
+
+	bool m_directRttConnected = false;
+	bool m_directConnectEnabled = false;
+	// Off on iOS, where it may prompt for local network access
+	bool m_directIncludeLocalAddresses = !PLATFORM_IOS;
+	bool m_natReported = false;
+	FBCStunConfiguration m_stun;
+	TSharedPtr<FNatStatus> m_natStatus;
+	// A late answer updates only its own probe's status, so each stays alive until answered
+	TArray<TSharedPtr<FNatStatus>> m_natRequests;
+	TSharedPtr<FBCStunProbe, ESPMode::ThreadSafe> m_directProbe;
+	TUniquePtr<FBCDirectConnector> m_directConnector;
 
 	// private vars
 	BrainCloudClient *m_client = nullptr;
