@@ -29,6 +29,68 @@ public:
 	UFUNCTION(BlueprintCallable, meta = (BlueprintInternalUseOnly = "true"), Category = "BrainCloud|Relay")
 	static UBCRelayProxy *Connect(UBrainCloudWrapper *brainCloudWrapper, BCRelayConnectionType in_connectionType, const FString &host, int port, const FString &passcode, const FString &lobbyId);
 
+	/**
+	 * Connects with what a ROOM_READY event offers: the direct mesh when the lobby paired its members,
+	 * else the relay. An unusable event fails with status 403 and reason code RS_CLIENT_ERROR.
+	 *
+	 * @param preferredType WEBSOCKET, TCP or UDP, where the server offers a choice.
+	 * @param useSsl Use a secure WebSocket (wss) when connecting over WebSocket.
+	 * @param roomReadyJson The ROOM_READY event as the lobby callback received it, or its data object.
+	 */
+	UFUNCTION(BlueprintCallable, meta = (BlueprintInternalUseOnly = "true"), Category = "BrainCloud|Relay")
+	static UBCRelayProxy *ConnectFromRoomReady(UBrainCloudWrapper *brainCloudWrapper, BCRelayConnectionType preferredType, bool useSsl, const FString &roomReadyJson);
+
+	/**
+	 * What ConnectFromRoomReady would connect with, without connecting.
+	 *
+	 * @return True when the event is usable; else Error says why.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "BrainCloud|Relay")
+	static bool TryGetConnectOptionsFromRoomReady(UBrainCloudWrapper *brainCloudWrapper, BCRelayConnectionType preferredType, bool useSsl, const FString &roomReadyJson,
+		BCRelayConnectionType &ConnectionType, FBCRelayConnectOptions &Options, FString &Error);
+
+	/**
+	 * Opts this player in to direct connect: players in a small relay lobby connect peer to peer.
+	 * Off by default; lasts until the client is initialized again.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "BrainCloud|Relay")
+	static void EnableDirectConnect(UBrainCloudWrapper *brainCloudWrapper, bool enable);
+
+	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "BrainCloud|Relay")
+	static bool IsDirectConnectEnabled(UBrainCloudWrapper *brainCloudWrapper);
+
+	/**
+	 * Whether direct connect offers this player's local-network addresses. On by default except on iOS.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "BrainCloud|Relay")
+	static void SetDirectConnectLocalAddresses(UBrainCloudWrapper *brainCloudWrapper, bool include);
+
+	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "BrainCloud|Relay")
+	static bool GetDirectConnectLocalAddresses(UBrainCloudWrapper *brainCloudWrapper);
+
+	/**
+	 * Retries peers lost to silence with this match's keys and addresses. False outside a running direct match.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "BrainCloud|Relay")
+	static bool ResumeDirect(UBrainCloudWrapper *brainCloudWrapper);
+
+	/**
+	 * Sends DIRECT_STATUS to the system callback: direct connect progress. Off by default.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "BrainCloud|Relay")
+	static void EnableDirectStatus(UBrainCloudWrapper *brainCloudWrapper, bool enable);
+
+	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "BrainCloud|Relay")
+	static bool IsDirectStatusEnabled(UBrainCloudWrapper *brainCloudWrapper);
+
+	/** True while connected over the direct mesh. */
+	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "BrainCloud|Relay")
+	static bool IsDirect(UBrainCloudWrapper *brainCloudWrapper);
+
+	/** The current transport, or INVALID when not connected. */
+	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "BrainCloud|Relay")
+	static BCRelayConnectionType GetConnectionType(UBrainCloudWrapper *brainCloudWrapper);
+
 	/** 
 	* Disconnects from current relay session
 	*/

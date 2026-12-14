@@ -18,6 +18,64 @@ UBCRelayProxy *UBCRelayProxy::Connect(UBrainCloudWrapper *brainCloudWrapper, BCR
 	return Proxy;
 }
 
+UBCRelayProxy *UBCRelayProxy::ConnectFromRoomReady(UBrainCloudWrapper *brainCloudWrapper, BCRelayConnectionType preferredType, bool useSsl, const FString &roomReadyJson)
+{
+	UBCRelayProxy *Proxy = NewObject<UBCRelayProxy>();
+	UBCWrapperProxy::GetBrainCloudInstance(brainCloudWrapper)->getRelayService()->connectFromRoomReady(preferredType, useSsl, roomReadyJson, Proxy);
+	return Proxy;
+}
+
+bool UBCRelayProxy::TryGetConnectOptionsFromRoomReady(UBrainCloudWrapper *brainCloudWrapper, BCRelayConnectionType preferredType, bool useSsl, const FString &roomReadyJson,
+	BCRelayConnectionType &ConnectionType, FBCRelayConnectOptions &Options, FString &Error)
+{
+	return UBCWrapperProxy::GetBrainCloudInstance(brainCloudWrapper)->getRelayService()->tryGetConnectOptionsFromRoomReady(preferredType, useSsl, roomReadyJson, ConnectionType, Options, Error);
+}
+
+void UBCRelayProxy::EnableDirectConnect(UBrainCloudWrapper *brainCloudWrapper, bool enable)
+{
+	UBCWrapperProxy::GetBrainCloudInstance(brainCloudWrapper)->getRelayService()->enableDirectConnect(enable);
+}
+
+bool UBCRelayProxy::IsDirectConnectEnabled(UBrainCloudWrapper *brainCloudWrapper)
+{
+	return UBCWrapperProxy::GetBrainCloudInstance(brainCloudWrapper)->getRelayService()->isDirectConnectEnabled();
+}
+
+void UBCRelayProxy::SetDirectConnectLocalAddresses(UBrainCloudWrapper *brainCloudWrapper, bool include)
+{
+	UBCWrapperProxy::GetBrainCloudInstance(brainCloudWrapper)->getRelayService()->setDirectConnectLocalAddresses(include);
+}
+
+bool UBCRelayProxy::GetDirectConnectLocalAddresses(UBrainCloudWrapper *brainCloudWrapper)
+{
+	return UBCWrapperProxy::GetBrainCloudInstance(brainCloudWrapper)->getRelayService()->getDirectConnectLocalAddresses();
+}
+
+bool UBCRelayProxy::ResumeDirect(UBrainCloudWrapper *brainCloudWrapper)
+{
+	return UBCWrapperProxy::GetBrainCloudInstance(brainCloudWrapper)->getRelayService()->resumeDirect();
+}
+
+void UBCRelayProxy::EnableDirectStatus(UBrainCloudWrapper *brainCloudWrapper, bool enable)
+{
+	UBCWrapperProxy::GetBrainCloudInstance(brainCloudWrapper)->getRelayService()->enableDirectStatus(enable);
+}
+
+bool UBCRelayProxy::IsDirectStatusEnabled(UBrainCloudWrapper *brainCloudWrapper)
+{
+	return UBCWrapperProxy::GetBrainCloudInstance(brainCloudWrapper)->getRelayService()->isDirectStatusEnabled();
+}
+
+bool UBCRelayProxy::IsDirect(UBrainCloudWrapper *brainCloudWrapper)
+{
+	return UBCWrapperProxy::GetBrainCloudInstance(brainCloudWrapper)->getRelayService()->isDirect();
+}
+
+BCRelayConnectionType UBCRelayProxy::GetConnectionType(UBrainCloudWrapper *brainCloudWrapper)
+{
+	return UBCWrapperProxy::GetBrainCloudInstance(brainCloudWrapper)->getRelayService()->getConnectionType();
+}
+
 void UBCRelayProxy::Disconnect(UBrainCloudWrapper *brainCloudWrapper)
 {
 	UBCWrapperProxy::GetBrainCloudInstance(brainCloudWrapper)->getRelayService()->disconnect();
@@ -83,6 +141,8 @@ void UBCRelayProxy::Send(UBrainCloudWrapper *brainCloudWrapper, const TArray<uin
 	uint64 to_netId = (uint64)toNetId;
 	if (toNetId == -1) 
 		to_netId = BrainCloudRelay::TO_ALL_PLAYERS;
+	else if (toNetId < 0 || toNetId >= 40)
+		return;
     UBCWrapperProxy::GetBrainCloudInstance(brainCloudWrapper)->getRelayService()->send(data, to_netId, reliable, ordered, channel);
 }
 

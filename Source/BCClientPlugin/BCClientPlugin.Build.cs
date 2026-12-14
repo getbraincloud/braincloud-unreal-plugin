@@ -55,6 +55,12 @@ public class BCClientPlugin : ModuleRules
                     "HTTP"
                 });
 
+        // UDeveloperSettings left Engine for its own module in 4.26
+        if (Target.Version.MajorVersion >= 5 || (Target.Version.MajorVersion == 4 && Target.Version.MinorVersion >= 26))
+        {
+            PublicDependencyModuleNames.Add("DeveloperSettings");
+        }
+
         PublicDefinitions.Add("PLATFORM_UWP=0");
 
         string NativeRoot = Path.Combine(ModulePath, "ThirdParty", "BrainCloudNative");
@@ -102,20 +108,20 @@ public class BCClientPlugin : ModuleRules
         {
             PrivateIncludePaths.Add(Path.Combine(NativeRoot, "include"));
             PublicAdditionalLibraries.AddRange(NativeLibs);
-            if (Target.Platform == UnrealTargetPlatform.Win64)
-            {
-                PublicSystemLibraries.Add("bcrypt.lib");
-            }
-            else if (Target.Platform == UnrealTargetPlatform.Mac || Target.Platform == UnrealTargetPlatform.IOS)
+            if (Target.Platform == UnrealTargetPlatform.Mac || Target.Platform == UnrealTargetPlatform.IOS)
             {
                 PublicFrameworks.Add("Security");
             }
         }
         PublicDefinitions.Add("BC_NATIVE_CONFIG=" + (bHasNativeConfig ? "1" : "0"));
 
+        AddDirectConnectEncryption(Target, PlatformName);
+
         if (Target.Platform == UnrealTargetPlatform.Win64)
         {
             PrivateDependencyModuleNames.Add("zlib");
+            // BCryptGenRandom, for the native config library and direct connect's epoch prefix
+            PublicSystemLibraries.Add("bcrypt.lib");
         }
 
     #if EARLIER_THAN_4_23
@@ -127,5 +133,41 @@ public class BCClientPlugin : ModuleRules
         }
     #endif
     #endif
+    }
+
+    // Direct connect always authenticates (hmac-sha256). chacha20-poly1305 encryption is opt-in, so a game
+    // that doesn't turn it on ships no encryption code from this plugin. Set in Project Settings > Plugins >
+    // brainCloud Direct Connect (UBrainCloudDirectConnectSettings), which saves to DefaultEngine.ini.
+    private const string DirectConnectSection = "/Script/BCClientPlugin.BrainCloudDirectConnectSettings";
+
+    private void AddDirectConnectEncryption(ReadOnlyTargetRules Target, string PlatformName)
+    {
+        bool bEncryption = false;
+        bool bOSEncryptionOnly = false;
+        if (Target.ProjectFile != null)
+        {
+            ConfigHierarchy Ini = ConfigCache.ReadHierarchy(ConfigHierarchyType.Engine, Target.ProjectFile.Directory, Target.Platform);
+            Ini.GetBool(DirectConnectSection, "Encryption", out bEncryption);
+            Ini.GetBool(DirectConnectSection, "OSEncryptionOnly", out bOSEncryptionOnly);
+        }
+
+        // Platforms where the engine ships OpenSSL with ChaCha20-Poly1305
+        bool bEngineOpenSSL = Target.Platform == UnrealTargetPlatform.Win64
+            || Target.Platform == UnrealTargetPlatform.Mac
+            || Target.Platform == UnrealTargetPlatform.IOS
+            || Target.Platform == UnrealTargetPlatform.Android
+            || Target.Platform == UnrealTargetPlatform.Linux
+            || PlatformName == "LinuxArm64" || PlatformName == "LinuxAArch64";
+
+        bool bOpenSSL = bEncryption && bEngineOpenSSL;
+        bool bManaged = bEncryption && !bOSEncryptionOnly;
+        if (bOpenSSL)
+        {
+            PrivateDependencyModuleNames.Add("OpenSSL");
+        }
+        PublicDefinitions.Add("BRAINCLOUD_DIRECT_CONNECT_ENCRYPTION=" + (bEncryption ? "1" : "0"));
+        PublicDefinitions.Add("BRAINCLOUD_DIRECT_CONNECT_OS_ENCRYPTION_ONLY=" + (bOSEncryptionOnly ? "1" : "0"));
+        PublicDefinitions.Add("BRAINCLOUD_DIRECT_CONNECT_OPENSSL=" + (bOpenSSL ? "1" : "0"));
+        PublicDefinitions.Add("BRAINCLOUD_DIRECT_CONNECT_MANAGED_CIPHER=" + (bManaged ? "1" : "0"));
     }
 }

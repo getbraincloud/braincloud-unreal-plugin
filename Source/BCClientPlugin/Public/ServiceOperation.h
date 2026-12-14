@@ -467,6 +467,11 @@ public:
 	// rtt
 	static const ServiceOperation RequestClientConnection;
 	static const ServiceOperation Connect;
+	static const ServiceOperation SetNatInfo;
+	static const ServiceOperation SendDirectConnectCandidates;
+	static const ServiceOperation DirectConnectResult;
+	static const ServiceOperation RoomKeepAlive;
+	static const ServiceOperation RoomStopped;
 
 	// chat
 	static const ServiceOperation ChannelConnect;

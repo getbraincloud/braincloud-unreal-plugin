@@ -29,6 +29,8 @@
 
 // #include "BCRelayCommsProxy.h"
 #include "WinWebSocketBase.h"
+#include "BrainCloudRTTComms.h"
+#include "Direct/BCDirectMeshTransport.h"
 #include <iostream>
 #if PLATFORM_WINDOWS
 #include <Winsock2.h>
@@ -121,6 +123,7 @@ int BrainCloudRelayComms::Packet::allocCount = 0;
 BrainCloudRelayComms::BrainCloudRelayComms(BrainCloudClient* in_client)
     : m_client(in_client)
     , m_isInitialized(false)
+    , m_connectionType(BCRelayConnectionType::INVALID)
 {
     m_isConnected = false;
     m_isSocketConnected = false;
@@ -129,6 +132,7 @@ BrainCloudRelayComms::BrainCloudRelayComms(BrainCloudClient* in_client)
 
 BrainCloudRelayComms::~BrainCloudRelayComms()
 {
+    m_heldDirectMesh.Reset();
     socketCleanup();
 	if (m_pRelayConnectCallbackBP != nullptr)
 	{
@@ -170,7 +174,39 @@ void BrainCloudRelayComms::shutdown()
 
 void BrainCloudRelayComms::resetCommunication()
 {
+    m_heldDirectMesh.Reset();
     socketCleanup();
+}
+
+void BrainCloudRelayComms::resetDirect()
+{
+    m_heldDirectMesh.Reset();
+    enableDirectStatus(false);
+}
+
+bool BrainCloudRelayComms::closeForConnect(BCRelayConnectionType in_connectionType, const FString& lobbyId)
+{
+    const int64 now = FBCDirectClock::Now();
+    if (m_directMesh && !m_endMatchRequested)
+    {
+        if (in_connectionType == BCRelayConnectionType::DIRECT && m_directMesh->LobbyId() == lobbyId)
+        {
+            return true;
+        }
+        m_directMesh->Disconnect(now);
+    }
+    if (m_isSocketConnected || m_directMesh)
+    {
+        socketCleanup();
+    }
+    return false;
+}
+
+void BrainCloudRelayComms::failConnect(IRelayConnectCallback* in_callback, const FString& in_message)
+{
+    m_pRelayConnectCallback = in_callback;
+    m_endMatchRequested = false;
+    queueErrorEvent(in_message);
 }
 
 void BrainCloudRelayComms::connect(BCRelayConnectionType in_connectionType, const FString& host, int port, const FString& passcode, const FString& lobbyId, IRelayConnectCallback* in_callback)
@@ -186,12 +222,9 @@ void BrainCloudRelayComms::connect(BCRelayConnectionType in_connectionType, cons
         return;
     }
 
-    if (m_isSocketConnected)
-    {
-        socketCleanup();
-    }
-
+    const bool rejoining = closeForConnect(in_connectionType, lobbyId);
     m_pRelayConnectCallback = in_callback;
+    if (rejoining) return;
 
     connect(in_connectionType, host, port, passcode, lobbyId);
 }
@@ -209,12 +242,9 @@ void BrainCloudRelayComms::connect(BCRelayConnectionType in_connectionType, cons
         return;
     }
 
-    if (m_isSocketConnected)
-    {
-        socketCleanup();
-    }
-
+    const bool rejoining = closeForConnect(in_connectionType, lobbyId);
     m_pRelayConnectCallbackBP = in_callback;
+    if (rejoining) return;
 
     connect(in_connectionType, host, port, passcode, lobbyId);
 }
@@ -243,7 +273,9 @@ void BrainCloudRelayComms::connect(BCRelayConnectionType in_connectionType, cons
     m_recvPacketId.Reset();
     m_reliables.Reset();
     m_orderedReliablePackets.Reset();
-    m_eventPool.reclaim();
+    // A callback can start a new connection while the previous event batch is being delivered
+    for (auto pEvent : m_events) m_eventPool.free(pEvent);
+    m_events.Reset(0);
     m_packetPool.reclaim();
     m_rsmgHistory.Reset(0);
     m_endMatchRequested = false;
@@ -255,6 +287,36 @@ void BrainCloudRelayComms::connect(BCRelayConnectionType in_connectionType, cons
 
     switch (m_connectionType)
     {
+        case BCRelayConnectionType::DIRECT:
+        {
+            const int64 now = FBCDirectClock::Now();
+            TUniquePtr<FBCDirectConnection> connection = m_client->getRTTComms()->takeDirectConnection(lobbyId);
+            if (!connection && m_heldDirectMesh && m_heldDirectMesh->LobbyId() == lobbyId)
+            {
+                connection = m_heldDirectMesh->TakeResumeTicket(now);
+            }
+            m_heldDirectMesh.Reset();
+            if (!connection)
+            {
+                m_connectionType = BCRelayConnectionType::INVALID;
+                queueErrorEvent(TEXT("Relay: no paired Direct Connect socket for this lobby"));
+                break;
+            }
+            m_cxId = m_client->getRTTService()->getRTTConnectionId();
+            m_directMesh = MakeUnique<FBCDirectMeshTransport>(MoveTemp(connection), m_cxId, m_client->getBrainCloudClientVersion(),
+                [this](int32 netId, const uint8* data, int32 size) { queueRelayEvent(netId, data, size); },
+                [this](const TSharedRef<FJsonObject>& message) {
+                    onSystemMessage(message, BCDirectJson::Write(message));
+                },
+                [this](const ServiceOperation& operation, const TSharedRef<FJsonObject>& data) {
+                    if (m_client->isAuthenticated())
+                        m_client->sendRequest(new ServerCall(ServiceName::Lobby, operation, data, nullptr));
+                });
+            m_isSocketConnected = true;
+            m_directMesh->SetPingInterval((int32)m_pingInterval);
+            m_directMesh->Start(now);
+            break;
+        }
         case BCRelayConnectionType::WEBSOCKET:
         {
             m_pSocket = new BrainCloud::RelayWebSocket(host, port, false, m_client);
@@ -296,6 +358,15 @@ void BrainCloudRelayComms::connect(BCRelayConnectionType in_connectionType, cons
 
 void BrainCloudRelayComms::disconnect() 
 {
+    if (m_directMesh)
+    {
+        // END_MATCH keeps its socket briefly to finish sending acknowledgements
+        if (m_endMatchRequested) return;
+        m_directMesh->Disconnect(FBCDirectClock::Now());
+        m_heldDirectMesh = MoveTemp(m_directMesh);
+        socketCleanup();
+        return;
+    }
     if (!m_isConnected) return;
 
     send(CL2RS_DISCONNECT, "");
@@ -303,6 +374,11 @@ void BrainCloudRelayComms::disconnect()
 
 void BrainCloudRelayComms::endMatch(FString jsonPayload)
 {
+    if (m_directMesh)
+    {
+        m_directMesh->EndMatch(BCDirectJson::Read(jsonPayload), FBCDirectClock::Now());
+        return;
+    }
     if (!m_isConnected) return;
     
     send(CL2RS_RSMG_ENDMATCH, jsonPayload);
@@ -310,11 +386,13 @@ void BrainCloudRelayComms::endMatch(FString jsonPayload)
 
 void BrainCloudRelayComms::socketCleanup()
 {
-    if (!m_isSocketConnected) return;
+    if (!m_isSocketConnected && !m_directMesh) return;
 
     m_isConnected = false;
     m_isSocketConnected = false;
     m_resendConnectRequest = false;
+    m_connectionType = BCRelayConnectionType::INVALID;
+    m_directMesh.Reset();
 
     if(!m_endMatchRequested)
     {
@@ -346,7 +424,63 @@ bool BrainCloudRelayComms::isConnected() const
 
 int BrainCloudRelayComms::getPing() const
 {
-    return m_ping;
+    return m_directMesh ? m_directMesh->Ping() : m_ping;
+}
+
+bool BrainCloudRelayComms::resumeDirect()
+{
+    return m_directMesh && m_isConnected && m_directMesh->Resume(FBCDirectClock::Now());
+}
+
+void BrainCloudRelayComms::enableDirectStatus(bool in_enable)
+{
+    m_directStatusEnabled = in_enable;
+    m_lastDirectStatusKey.Reset();
+}
+
+void BrainCloudRelayComms::updateDirectStatus(int64 now)
+{
+    if (!m_directStatusEnabled || (!m_pSystemCallback && !m_pSystemCallbackBP)) return;
+    if (!m_lastDirectStatusKey.IsEmpty() && now - m_lastDirectStatusCheck < 100) return;
+    m_lastDirectStatusCheck = now;
+
+    BrainCloudRTTComms* rtt = m_client->getRTTComms();
+    FBCDirectStatus direct = m_directMesh && m_isConnected ? m_directMesh->Status(now) : rtt->getDirectAttemptStatus(now);
+    direct.Peers.Sort([](const FBCDirectPeerStatus& a, const FBCDirectPeerStatus& b) { return a.NetId < b.NetId; });
+
+    TSharedRef<FJsonObject> event = MakeShared<FJsonObject>();
+    rtt->fillDirectNetworkStatus(event);
+    event->SetStringField(TEXT("op"), TEXT("DIRECT_STATUS"));
+    event->SetStringField(TEXT("stage"), direct.Stage);
+    if (!direct.LobbyId.IsEmpty()) event->SetStringField(TEXT("lobbyId"), direct.LobbyId);
+    if (!direct.LastEvent.IsEmpty()) event->SetStringField(TEXT("lastEvent"), direct.LastEvent);
+
+    // Timers refresh at most once a second; stage and peer state changes use the shorter check
+    FString key = BCDirectJson::Write(event);
+    for (const FBCDirectPeerStatus& peer : direct.Peers) key += FString::Printf(TEXT("|%d:%s"), peer.NetId, peer.State);
+
+    const FString stage = direct.Stage;
+    const bool timed = stage == TEXT("Gathering") || stage == TEXT("Punching") || stage == TEXT("Connected");
+    if (key == m_lastDirectStatusKey && (!timed || now - m_lastDirectStatusEvent < 1000)) return;
+
+    m_lastDirectStatusKey = key;
+    m_lastDirectStatusEvent = now;
+    event->SetNumberField(TEXT("msLeft"), direct.MsLeft);
+    TArray<TSharedPtr<FJsonValue>> peers;
+    for (const FBCDirectPeerStatus& peer : direct.Peers)
+    {
+        TSharedRef<FJsonObject> entry = MakeShared<FJsonObject>();
+        entry->SetStringField(TEXT("cxId"), peer.CxId);
+        const FString profile = extractProfileIdFromCxId(peer.CxId);
+        if (!profile.IsEmpty()) entry->SetStringField(TEXT("profileId"), profile);
+        entry->SetNumberField(TEXT("netId"), peer.NetId);
+        entry->SetStringField(TEXT("state"), peer.State);
+        entry->SetNumberField(TEXT("rttMs"), peer.RttMs);
+        entry->SetNumberField(TEXT("silentMs"), peer.SilentMs);
+        peers.Add(MakeShared<FJsonValueObject>(entry));
+    }
+    event->SetArrayField(TEXT("peers"), peers);
+    queueSystemEvent(BCDirectJson::Write(event), EventType::DirectStatus);
 }
 
 void BrainCloudRelayComms::setPingInterval(int in_intervalSeconds)
@@ -356,6 +490,7 @@ void BrainCloudRelayComms::setPingInterval(int in_intervalSeconds)
         in_intervalSeconds /= 1000;
     }
     m_pingInterval = (double)in_intervalSeconds;
+    if (m_directMesh) m_directMesh->SetPingInterval(in_intervalSeconds);
 }
 
 const FString& BrainCloudRelayComms::getOwnerProfileId() const
@@ -428,11 +563,13 @@ void BrainCloudRelayComms::deregisterRelayCallback()
 void BrainCloudRelayComms::registerSystemCallback(IRelaySystemCallback* in_callback)
 {
     m_pSystemCallback = in_callback;
+    m_lastDirectStatusKey.Reset();
 }
 
 void BrainCloudRelayComms::registerSystemCallback(UBCBlueprintRelaySystemCallProxyBase* in_callback)
 {
     m_pSystemCallbackBP = in_callback;
+    m_lastDirectStatusKey.Reset();
 }
 
 void BrainCloudRelayComms::deregisterSystemCallback()
@@ -469,8 +606,15 @@ void BrainCloudRelayComms::send(const TArray<uint8> &in_dataArr, uint64 in_playe
 
     if (in_size > RELAY_MAX_PACKET_SIZE)
     {
+        if (m_directMesh) m_directMesh->Disconnect(FBCDirectClock::Now());
         socketCleanup();
         queueErrorEvent("Relay Error: Packet is too big " + FString::FromInt(in_size) + " > max 1024");
+        return;
+    }
+
+    if (m_directMesh)
+    {
+        m_directMesh->Send(in_data, in_size, in_playerMask, in_reliable, in_ordered, (int32)in_channel, FBCDirectClock::Now());
         return;
     }
 
@@ -744,14 +888,18 @@ void BrainCloudRelayComms::onRSMG(const uint8* in_data, int in_size)
 
 	TSharedRef<TJsonReader<TCHAR>> reader = TJsonReaderFactory<TCHAR>::Create(jsonString);
 	TSharedPtr<FJsonObject> json = MakeShareable(new FJsonObject());
-    if (!FJsonSerializer::Deserialize(reader, json))
+    if (!FJsonSerializer::Deserialize(reader, json) || !json.IsValid())
     {
         socketCleanup();
         queueErrorEvent("Invalid Json in RSMG packet");
         return;
     }
+    onSystemMessage(json.ToSharedRef(), jsonString);
+}
 
-    auto op = json->Values[TEXT("op")]->AsString();
+void BrainCloudRelayComms::onSystemMessage(const TSharedRef<FJsonObject>& json, const FString& jsonString)
+{
+    auto op = json->GetStringField(TEXT("op"));
     if (op == TEXT("CONNECT"))
     {
         int32 netId;
@@ -818,7 +966,9 @@ void BrainCloudRelayComms::onRSMG(const uint8* in_data, int in_size)
     else if(op == TEXT("END_MATCH"))
     {
         m_endMatchRequested = true;
-        socketCleanup();
+        // A direct match keeps its socket through the end match grace period
+        if (m_directMesh) m_isConnected = false;
+        else socketCleanup();
         UE_LOG(LogTemp, Display, TEXT("END_MATCH triggered"));
     }
 
@@ -1036,6 +1186,17 @@ void BrainCloudRelayComms::onRelay(const uint8* in_data, int in_size)
 void BrainCloudRelayComms::RunCallbacks()
 {
     auto now = FPlatformTime::Seconds();
+    const int64 directNow = FBCDirectClock::Now();
+    if (m_heldDirectMesh)
+    {
+        m_heldDirectMesh->Update(directNow);
+        if (m_heldDirectMesh->Closed()) m_heldDirectMesh.Reset();
+    }
+    if (m_directMesh)
+    {
+        m_directMesh->Update(directNow);
+        if (m_directMesh && m_directMesh->Closed()) socketCleanup();
+    }
     // Update socket
     if (m_pSocket)
     {
@@ -1134,6 +1295,8 @@ void BrainCloudRelayComms::RunCallbacks()
         }
     }
 
+    updateDirectStatus(directNow);
+
     // Perform event callbacks
     {
         m_eventsCopy = m_events;
@@ -1170,6 +1333,9 @@ void BrainCloudRelayComms::RunCallbacks()
                         m_pRelayConnectCallbackBP->relayConnectFailure(pEvent->message);
                     }
                     break;
+                case EventType::DirectStatus:
+                    if (!m_directStatusEnabled) break;
+                    // Fall through
                 case EventType::System:
                     if (m_pSystemCallback)
                     {
@@ -1229,10 +1395,10 @@ void BrainCloudRelayComms::queueErrorEvent(const FString& message)
     m_events.Add(pEvent);
 }
 
-void BrainCloudRelayComms::queueSystemEvent(const FString& jsonString)
+void BrainCloudRelayComms::queueSystemEvent(const FString& jsonString, EventType type)
 {
     auto pEvent = m_eventPool.alloc();
-    pEvent->type = EventType::System;
+    pEvent->type = type;
     pEvent->message = jsonString;
     m_events.Add(pEvent);
 }
@@ -1242,7 +1408,7 @@ void BrainCloudRelayComms::queueRelayEvent(int netId, const uint8* pData, int si
     auto pEvent = m_eventPool.alloc();
     pEvent->type = EventType::Relay;
     pEvent->netId = netId;
-    pEvent->data.SetNum(size);
-    memcpy(pEvent->data.GetData(), pData, size);
+    pEvent->data.SetNum(FMath::Max(size, 0));
+    if (size > 0) memcpy(pEvent->data.GetData(), pData, size);
     m_events.Add(pEvent);
 }

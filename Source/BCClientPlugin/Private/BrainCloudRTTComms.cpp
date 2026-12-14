@@ -29,6 +29,33 @@
 #define INITIAL_HEARTBEAT_TIME 10
 #define HEARTBEAT_IDLE_DELAY 2
 
+// Local network candidates prompt for permission on iOS
+#if PLATFORM_IOS
+static const bool DEFAULT_DIRECT_LOCAL_ADDRESSES = false;
+#else
+static const bool DEFAULT_DIRECT_LOCAL_ADDRESSES = true;
+#endif
+
+struct BrainCloudRTTComms::FNatStatus : public IServerCallback
+{
+	const TCHAR *State = TEXT("Testing");
+	FBCStunReport Report;
+	bool bReported = false;
+	bool bAnswered = false;
+
+	void serverCallback(ServiceName, ServiceOperation, const FString &) override
+	{
+		State = TEXT("Accepted");
+		bAnswered = true;
+	}
+
+	void serverError(ServiceName, ServiceOperation, int32, int32, const FString &) override
+	{
+		State = TEXT("Failed");
+		bAnswered = true;
+	}
+};
+
 BrainCloudRTTComms::BrainCloudRTTComms(BrainCloudClient *client) 
 : m_client(client)
 , m_appCallback(nullptr)
@@ -46,6 +73,12 @@ BrainCloudRTTComms::BrainCloudRTTComms(BrainCloudClient *client)
 , m_rttConnectionStatus(BCRTTConnectionStatus::DISCONNECTED)
 , m_websocketStatus(BCWebsocketStatus::NONE)
 {
+	m_directIncludeLocalAddresses = DEFAULT_DIRECT_LOCAL_ADDRESSES;
+	m_directConnector = MakeUnique<FBCDirectConnector>([this](const ServiceOperation &in_operation, const TSharedRef<FJsonObject> &in_data)
+	{
+		if (m_directRttConnected && m_client->isAuthenticated())
+			m_client->sendRequest(new ServerCall(ServiceName::Lobby, in_operation, in_data, this));
+	});
 }
 
 BrainCloudRTTComms::~BrainCloudRTTComms()
@@ -172,10 +205,116 @@ void BrainCloudRTTComms::RunCallbacks()
 			}
 		}
 	}
-	else if(m_disconnectedWithReason)
+	else if (m_disconnectedWithReason)
 	{
 		disconnect();
 	}
+
+	updateDirectProbe();
+	if (m_directRttConnected && m_client->isAuthenticated())
+		m_directConnector->Update(m_directConnectEnabled);
+	else
+		m_directConnector->Disconnect();
+}
+
+void BrainCloudRTTComms::enableDirectConnect(bool in_enable)
+{
+	in_enable = in_enable && FBCStunClient::SupportsUdp();
+	if (in_enable == m_directConnectEnabled) return;
+	m_directConnectEnabled = in_enable;
+	if (in_enable)
+	{
+		startDirectProbe();
+		return;
+	}
+
+	// Withdraw the report so lobbies use the relay
+	const bool withdraw = m_natReported && m_directRttConnected && m_client->isAuthenticated();
+	cancelDirectProbe();
+	if (withdraw) sendNatReport(FBCStunReport());
+}
+
+void BrainCloudRTTComms::resetDirectConnect()
+{
+	enableDirectConnect(false);
+	m_directIncludeLocalAddresses = DEFAULT_DIRECT_LOCAL_ADDRESSES;
+}
+
+TUniquePtr<FBCDirectConnection> BrainCloudRTTComms::takeDirectConnection(const FString &in_lobbyId)
+{
+	return m_directConnector->TakeConnection(in_lobbyId);
+}
+
+FBCDirectStatus BrainCloudRTTComms::getDirectAttemptStatus(int64 in_now) const
+{
+	return m_directConnector->Status(in_now);
+}
+
+void BrainCloudRTTComms::fillDirectNetworkStatus(const TSharedRef<FJsonObject> &out_status) const
+{
+	out_status->SetBoolField(TEXT("enabled"), m_directConnectEnabled);
+	out_status->SetStringField(TEXT("networkTest"), m_natStatus.IsValid() ? m_natStatus->State : TEXT("None"));
+	const bool reported = m_natStatus.IsValid() && m_natStatus->bReported;
+	out_status->SetBoolField(TEXT("udp"), reported && m_natStatus->Report.bUdp);
+	if (reported) out_status->SetStringField(TEXT("natMapping"), m_natStatus->Report.Mapping);
+}
+
+void BrainCloudRTTComms::startDirectProbe()
+{
+	if (m_directConnectEnabled && m_directRttConnected && !m_directProbe.IsValid() && !m_natReported &&
+		!m_stun.Host.IsEmpty() && m_client->isAuthenticated())
+	{
+		m_natStatus = MakeShared<FNatStatus>();
+		m_directProbe = FBCStunClient::StartProbe(m_stun);
+	}
+}
+
+void BrainCloudRTTComms::cancelDirectProbe()
+{
+	if (m_directProbe.IsValid()) m_directProbe->bCancelled = true;
+	m_directProbe.Reset();
+	m_natStatus.Reset();
+	m_natReported = false;
+}
+
+void BrainCloudRTTComms::updateDirectProbe()
+{
+	if (!m_directRttConnected || !m_client->isAuthenticated())
+	{
+		cancelDirectProbe();
+		return;
+	}
+	if (m_directProbe.IsValid() && m_directProbe->bFinished)
+	{
+		const FBCStunReport report = m_directProbe->Report;
+		m_directProbe.Reset();
+		m_natReported = true;
+		sendNatReport(report);
+	}
+}
+
+void BrainCloudRTTComms::sendNatReport(const FBCStunReport &in_report)
+{
+	TSharedRef<FJsonObject> data = MakeShared<FJsonObject>();
+	data->SetObjectField(TEXT("natInfo"), in_report.ToNatInfo());
+	IServerCallback *callback = nullptr;
+	if (m_natStatus.IsValid())
+	{
+		m_natStatus->State = TEXT("Sent");
+		m_natStatus->Report = in_report;
+		m_natStatus->bReported = true;
+		m_natRequests.RemoveAll([](const TSharedPtr<FNatStatus> &in_status) { return in_status->bAnswered; });
+		m_natRequests.Add(m_natStatus);
+		callback = m_natStatus.Get();
+	}
+	m_client->sendRequest(new ServerCall(ServiceName::RTTRegistration, ServiceOperation::SetNatInfo, data, callback));
+}
+
+void BrainCloudRTTComms::resetDirectRtt()
+{
+	m_directRttConnected = false;
+	cancelDirectProbe();
+	m_directConnector->Disconnect();
 }
 
 // add blueprints
@@ -238,6 +377,8 @@ void BrainCloudRTTComms::connectWebSocket()
 
 void BrainCloudRTTComms::disconnect()
 {
+	resetDirectRtt();
+	m_stun = FBCStunConfiguration();
 	if (!isRTTEnabled()) return;
 
 	m_rttConnectionStatus = BCRTTConnectionStatus::DISCONNECTING;
@@ -445,6 +586,7 @@ void BrainCloudRTTComms::webSocket_OnClose()
 	}
 	
 	m_websocketStatus = BCWebsocketStatus::CLOSED;
+	m_directRttConnected = false;
 	processRegisteredListeners(ServiceName::RTTRegistration.getValue().ToLower(), "error", UBrainCloudWrapper::buildErrorJson(403, ReasonCodes::RS_CLIENT_ERROR,"Could not connect at this time"));
 }
 
@@ -468,6 +610,7 @@ void BrainCloudRTTComms::webSocket_OnError(const FString &in_message)
 		UE_LOG(LogBrainCloudComms, Log, TEXT("Error: %s"), *in_message);
 
 	m_websocketStatus = BCWebsocketStatus::SOCKETERROR;
+	m_directRttConnected = false;
 	processRegisteredListeners(ServiceName::RTTRegistration.getValue().ToLower(), "disconnect", UBrainCloudWrapper::buildErrorJson(403, ReasonCodes::RS_CLIENT_ERROR, in_message));
 }
 
@@ -494,8 +637,10 @@ void BrainCloudRTTComms::onRecv(FString in_message)
         m_heartBeatRecv = true;
     }
     
+	// Direct connect events carry pair keys and addresses, so only their name is logged
+	const bool privateEvent = FBCDirectConnector::IsPrivateEvent(jsonData);
 	if (operation != "HEARTBEAT" && isLoggingEnabled())
-		UE_LOG(LogBrainCloudComms, Log, TEXT("RTT RECV:: %s"), *in_message);
+		UE_LOG(LogBrainCloudComms, Log, TEXT("RTT RECV:: %s"), privateEvent ? *operation : *in_message);
 
 	if (operation == "CONNECT")
 	{
@@ -509,9 +654,11 @@ void BrainCloudRTTComms::onRecv(FString in_message)
 			heartBeat = innerData->GetIntegerField(TEXT("wsHeartbeatSecs"));
 		}
 		setRTTHeartBeatSeconds(heartBeat);
+		m_directRttConnected = true;
 	}
 	else if (operation == "DISCONNECT")
 	{
+		m_directRttConnected = false;
 		m_disconnectedWithReason = true;
 		if (ensureAlways(innerData != nullptr)) {
 			m_disconnectJson->SetStringField(TEXT("reason"), innerData->GetStringField(TEXT("reason")));
@@ -520,7 +667,8 @@ void BrainCloudRTTComms::onRecv(FString in_message)
 		}
 	}
 
-	if (bIsInnerDataValid)
+	// Only the RTT connect names this connection. Other events carry the sender's cxId.
+	if (bIsInnerDataValid && service == TEXT("rtt") && operation == TEXT("CONNECT"))
 	{
 		if (innerData->HasField(TEXT("cxId")))
 		{
@@ -533,7 +681,17 @@ void BrainCloudRTTComms::onRecv(FString in_message)
 		}
 	}
 
-	processRegisteredListeners(service.ToLower(), operation.ToLower(), in_message);
+	if (operation == "CONNECT")
+	{
+		startDirectProbe();
+	}
+
+	// Direct connect consumes its own lobby events and strips pair keys before the game sees DIRECT_CONNECT
+	if (m_directConnector->FilterEvent(jsonData, m_directConnectEnabled, m_stun, m_directIncludeLocalAddresses))
+	{
+		return;
+	}
+	processRegisteredListeners(service.ToLower(), operation.ToLower(), privateEvent ? BCDirectJson::Write(jsonData.ToSharedRef()) : in_message);
 }
 
 FString BrainCloudRTTComms::buildRTTRequestError(FString in_statusMessage)
@@ -605,6 +763,11 @@ FString BrainCloudRTTComms::getUrlQueryParameters()
 // server callback -> initial connect
 void BrainCloudRTTComms::serverCallback(ServiceName serviceName, ServiceOperation serviceOperation, const FString &in_jsonData)
 {
+	// Direct connect lobby requests also answer here
+	if (!(serviceOperation == ServiceOperation::RequestClientConnection))
+	{
+		return;
+	}
 	// read json
 	//  --- data
 	//      --- endpoints (endpoints for connection)
@@ -618,6 +781,8 @@ void BrainCloudRTTComms::serverCallback(ServiceName serviceName, ServiceOperatio
 		TSharedPtr<FJsonObject> jsonData = jsonPacket->GetObjectField(TEXT("data"));
 		TArray<TSharedPtr<FJsonValue>> endpoints = jsonData->GetArrayField(TEXT("endpoints"));
 		m_rttHeaders = jsonData->GetObjectField(TEXT("auth"));
+		resetDirectRtt();
+		m_stun = FBCStunClient::ReadConfiguration(BCDirectJson::Object(jsonData, TEXT("stun")));
 
 		setEndpointFromType(endpoints, TEXT("ws"));
 		connectWebSocket();
@@ -626,6 +791,13 @@ void BrainCloudRTTComms::serverCallback(ServiceName serviceName, ServiceOperatio
 
 void BrainCloudRTTComms::serverError(ServiceName serviceName, ServiceOperation serviceOperation, int32 statusCode, int32 reasonCode, const FString &jsonError)
 {
+	// A failed direct connect request leaves the lobby on the relay; it is not an RTT failure
+	if (serviceOperation == ServiceOperation::SendDirectConnectCandidates || serviceOperation == ServiceOperation::DirectConnectResult)
+	{
+		if (isLoggingEnabled())
+			UE_LOG(LogBrainCloudComms, Log, TEXT("Direct Connect %s failed: %d %d"), *serviceOperation.getValue(), statusCode, reasonCode);
+		return;
+	}
 	// server callback rtt connected with data!
 	if (m_appCallback != nullptr)
 	{

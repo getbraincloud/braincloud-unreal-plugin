@@ -194,6 +194,63 @@ Version is the current version of our app. Having an Version less than your mini
 
 ![Min Version](/screenshots/bc-minVersions.png?raw=true)
 
+## Direct Connect
+
+With lobby **direct connect**, the players in a small relay lobby connect to each other peer to peer over UDP instead of through a relay server. Your relay callbacks and send calls work the same with either transport.
+
+1. After initializing the client, opt in with `getRelayService()->enableDirectConnect(true)` (Blueprint: **Enable Direct Connect**). The setting lasts through logins and RTT reconnects until the client is initialized again. While it is on, the plugin tests UDP each time RTT connects and reports what the network supports, never its addresses.
+2. When your lobby callback receives `ROOM_READY`, pass the event to `connectFromRoomReady` (Blueprint: **Connect From Room Ready**) with your preferred relay transport. The plugin connects over the direct mesh when every member was reached, and to the relay server otherwise.
+3. Use `isDirect()` or `getConnectionType()` to see which transport is in use. `connectFromRoomReady` reports an unusable event to the connect callback with status 403 and reason code `RS_CLIENT_ERROR`. `tryGetConnectOptionsFromRoomReady` returns the same choice without connecting.
+
+```cpp
+BrainCloudRelay* relay = brainCloud->getRelayService();
+relay->enableDirectConnect(true);
+
+// In the lobby callback, for ROOM_READY:
+relay->connectFromRoomReady(BCRelayConnectionType::UDP, false, roomReadyJson, this);
+```
+
+Other options:
+
+- `setDirectConnectLocalAddresses(bool)` offers this player's local network addresses, so two players behind the same router can connect. On by default, except on iOS where it may prompt for local network access.
+- `resumeDirect()` retries peers lost to silence during a direct match. A player who left can also connect `DIRECT` to the same lobby within 60 seconds, unless the match ended.
+- `enableDirectStatus(true)` sends `DIRECT_STATUS` events to the relay system callback with direct connect progress, for a loading screen or HUD.
+
+### Encryption and Export Compliance
+
+Direct connect traffic is always protected, in one of two ways:
+
+| Mode | What it protects against | Included in the plugin |
+| --- | --- | --- |
+| **Authenticated** (`hmac-sha256`) | No one can forge, change or replay a player's packets, but anyone on the network path can read them, as they can with relay traffic sent over plain UDP | Always |
+| **Encrypted** (`chacha20-poly1305`) | The same, and the packets cannot be read | Only if you turn it on (below) |
+
+brainCloud uses encryption when every member of the lobby can, and authentication otherwise. A lobby type can require encryption: under **Design > Multiplayer > Lobbies**, open the lobby type, go to its **Direct Connect** tab and tick **Require encryption**. A lobby of that type whose members cannot all encrypt then uses its relay server instead of connecting directly.
+
+#### Turning encryption on
+
+Encryption is compiled only when your project turns it on. Without it, the plugin contains no encryption code at all. In the editor, open **Project Settings > Plugins > brainCloud Direct Connect**, tick **Encryption**, then restart the editor and rebuild your project. The setting is saved to your project's `Config/DefaultEngine.ini`:
+
+```
+[/Script/BCClientPlugin.BrainCloudDirectConnectSettings]
+Encryption=True
+```
+
+On Windows, macOS, iOS, Android and Linux the plugin encrypts with the OpenSSL library that ships with Unreal Engine, and also compiles in its own implementation of ChaCha20-Poly1305 for other platforms. Tick **OS Encryption Only** (`OSEncryptionOnly=True`) to leave the plugin's own implementation out: platforms without the engine's OpenSSL then cannot encrypt.
+
+The same section in a platform's engine config, such as `Config/Android/AndroidEngine.ini`, overrides the setting for that platform. If you turn it on for some builds and not others, a lobby that mixes players from both uses authentication only, unless its lobby type requires encryption.
+
+#### App store export compliance
+
+App stores ask whether your app uses encryption. Apple, for example, asks whether your app implements standard encryption algorithms "instead of, or in addition to" the operating system's own, and uses the answer to decide what export compliance documentation you must provide. Your answer depends on what your game includes, and whether `Encryption` is turned on is part of that:
+
+- **Without `Encryption=True`**, direct connect uses cryptography only to authenticate packets and to derive the keys for that (HMAC-SHA256 and HKDF-SHA256). Under US and EU export rules, cryptography limited to authentication and data integrity is generally not treated as encryption, and Apple's questionnaire lists encryption "limited to authentication" among its exemptions.
+- **With `Encryption=True`**, your game contains a standard encryption algorithm (ChaCha20-Poly1305, RFC 8439) from OpenSSL or from the plugin, not from the operating system. Check what the stores you publish in ask about that.
+
+The rest of your game matters too: Unreal Engine, other plugins and SDKs can each change the answer.
+
+**This is not legal advice.** You are responsible for your app's export compliance answers. Check Apple's [Complying with Encryption Export Regulations](https://developer.apple.com/documentation/security/complying-with-encryption-export-regulations) and [Overview of export compliance](https://developer.apple.com/help/app-store-connect/manage-app-information/overview-of-export-compliance), and other stores' requirements for the stores you publish in, and ask your own advisers if you are unsure.
+
 ## How do I keep the brainCloud SDK updating?
 In your project's update loop, you're going to want to update brainCloud client so it can check for responses.
 

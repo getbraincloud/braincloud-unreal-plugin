@@ -1,7 +1,12 @@
 // Copyright 2026 bitHeads, Inc. All Rights Reserved.
 
 #pragma once
+
+#include "CoreMinimal.h"
+#include "Dom/JsonObject.h"
+
 enum class BCRelayConnectionType : uint8;
+struct FBCRelayConnectOptions;
 enum class BCRelayChannel : uint8;
 class BrainCloudClient;
 class BrainCloudRelayComms;
@@ -40,9 +45,74 @@ public:
     void connect(BCRelayConnectionType in_connectionType, const FString &host, int port, const FString &passcode, const FString &lobbyId, IRelayConnectCallback *in_callback);
 
     /**
+     * Connects with what a ROOM_READY event offers: the direct mesh when the lobby paired its members,
+     * else the relay. For a relay, uses the preferred transport where the server offers a choice,
+     * secureUrl for a secure WebSocket, and WebSocket on GameLift and i3D. An unusable event fails
+     * with status 403 and reason code RS_CLIENT_ERROR.
+     *
+     * @param in_preferredType WEBSOCKET, TCP or UDP, where the server offers a choice.
+     * @param in_useSsl Use a secure WebSocket (wss) when connecting over WebSocket.
+     * @param in_roomReadyJson The ROOM_READY event as the lobby callback received it, or its data object.
+     * @param in_callback As for connect; also told when the event is unusable.
+     */
+    void connectFromRoomReady(BCRelayConnectionType in_preferredType, bool in_useSsl, const FString &in_roomReadyJson, IRelayConnectCallback *in_callback);
+    void connectFromRoomReady(BCRelayConnectionType in_preferredType, bool in_useSsl, const TSharedPtr<FJsonObject> &in_roomReady, IRelayConnectCallback *in_callback);
+
+    /**
+     * What connectFromRoomReady would connect with, without connecting. Same rules as connectFromRoomReady.
+     *
+     * @param out_connectionType The transport to pass to connect.
+     * @param out_options The options to pass to connect.
+     * @param out_error Why the event is unusable, or empty.
+     * @return True when the event is usable.
+     */
+    bool tryGetConnectOptionsFromRoomReady(BCRelayConnectionType in_preferredType, bool in_useSsl, const FString &in_roomReadyJson,
+        BCRelayConnectionType &out_connectionType, FBCRelayConnectOptions &out_options, FString &out_error) const;
+    bool tryGetConnectOptionsFromRoomReady(BCRelayConnectionType in_preferredType, bool in_useSsl, const TSharedPtr<FJsonObject> &in_roomReady,
+        BCRelayConnectionType &out_connectionType, FBCRelayConnectOptions &out_options, FString &out_error) const;
+
+    /**
      * Disconnects from the relay server
      */
     void disconnect();
+
+    /**
+     * Opts this player in to direct connect: players in a small relay lobby connect peer to peer
+     * instead of through a relay server. Off by default.
+     *
+     * Lasts through RTT reconnects and logins until the client is initialized again. While on, each
+     * RTT connect tests the network and reports it; a lobby tries direct connect only if every member
+     * is reachable. Direct connect shares IP addresses within the lobby. Turning it off withdraws the
+     * report, so the relay is used.
+     */
+    void enableDirectConnect(bool in_enable);
+    bool isDirectConnectEnabled() const;
+
+    /**
+     * Whether direct connect offers this player's local-network addresses, so two players behind the
+     * same router can connect. On by default except on iOS, where it may prompt for local network access.
+     */
+    void setDirectConnectLocalAddresses(bool in_include);
+    bool getDirectConnectLocalAddresses() const;
+
+    /**
+     * Retries peers lost to silence with this match's keys and addresses. Peers that left aren't
+     * retried. False outside a running direct match. A player that left mid-match can instead
+     * connect DIRECT to the same lobby within 60 seconds, unless the match ended.
+     */
+    bool resumeDirect();
+
+    /**
+     * Sends DIRECT_STATUS to the system callback: direct connect progress, for a loading screen or HUD. Off by default.
+     */
+    void enableDirectStatus(bool in_enable);
+    bool isDirectStatusEnabled() const;
+
+    /** True while connected over the direct mesh. */
+    bool isDirect() const;
+
+    /** The current transport, or INVALID when not connected. */
+    BCRelayConnectionType getConnectionType() const;
 
     /**
      * Terminate the match instance by the owner.
@@ -144,6 +214,25 @@ public:
      * {
      *   op: "MIGRATE_OWNER",
      *   profileId: "..."
+     * }
+     *
+     * # DIRECT_STATUS
+     * Direct connect progress, only with enableDirectStatus on. Sent on register, on change, and
+     * each second while timers move. No addresses.
+     * stage: None, Gathering, Punching, Reached (waiting for ROOM_READY), Failed (relay used), Connected.
+     * peers[].state: punching, reached; then waiting, connected, quiet (2s+ silent), left, lost.
+     * Unknown or inapplicable timings are -1.
+     * {
+     *   op: "DIRECT_STATUS",
+     *   enabled: true,
+     *   networkTest: "Accepted",
+     *   natMapping: "eim",
+     *   udp: true,
+     *   stage: "Punching",
+     *   lobbyId: "...",
+     *   msLeft: #,
+     *   lastEvent: "reached net id 1, round trip 12 ms",
+     *   peers: [ { cxId: "...", profileId: "...", netId: #, state: "reached", rttMs: #, silentMs: # } ]
      * }
      */
     void registerSystemCallback(IRelaySystemCallback *in_callback);
